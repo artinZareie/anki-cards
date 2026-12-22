@@ -1,2 +1,3 @@
-def main() -> None:
-    print("Hello from german-cards!")
+from german_cards.config import Settings, load_settings
+
+__all__ = ["Settings", "load_settings"]

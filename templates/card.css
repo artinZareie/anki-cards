@@ -1,0 +1,23 @@
+.card {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 20px;
+    text-align: left;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 20px;
+    color: #1f2937;
+    background-color: #ffffff;
+}
+.front-word { font-size: 32px; font-weight: 700; text-align: center; }
+.header { font-size: 24px; font-weight: 700; }
+.ipa { font-size: 16px; color: #6b7280; margin-top: 4px; }
+.section { margin-top: 14px; }
+.section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #6b7280; letter-spacing: 0.05em; }
+.grammar { font-size: 16px; color: #374151; margin-top: 4px; }
+.meanings { margin: 4px 0 0 18px; padding: 0; }
+.example { margin-top: 6px; font-size: 16px; }
+.example-en { color: #4b5563; }
+.notes { margin-top: 14px; font-size: 14px; color: #4b5563; border-top: 1px solid #e5e7eb; padding-top: 10px; }
+.article-der { color: #1d4ed8; }
+.article-die { color: #b91c1c; }
+.article-das { color: #15803d; }
