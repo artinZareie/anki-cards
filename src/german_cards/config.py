@@ -67,8 +67,14 @@ class DWDSConfig(BaseModel):
     max_examples: int = 5
 
 
+class CacheConfig(BaseModel):
+    enabled: bool = True
+    file: Path = Path(".cache/cards.jsonl")
+
+
 class MethodConfig(BaseModel):
     method: FetchMode = FetchMode.LLM_FETCH
+    workers: int = Field(default=4, ge=1)
 
 
 class Settings(BaseSettings):
@@ -87,6 +93,7 @@ class Settings(BaseSettings):
     anki: AnkiConfig = AnkiConfig()
     llm: LLMConfig = LLMConfig()
     dwds: DWDSConfig = DWDSConfig()
+    cache: CacheConfig = CacheConfig()
     method: MethodConfig = MethodConfig()
 
     llm_api_token: SecretStr = Field(

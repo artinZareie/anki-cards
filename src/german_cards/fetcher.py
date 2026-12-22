@@ -1,7 +1,9 @@
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from german_cards.cache import JsonlCache
 from german_cards.config import FetchMode, Settings
 from german_cards.models import CardData
 from german_cards.renderer import TemplateRenderer
@@ -14,13 +16,55 @@ class WordFetcher(ABC):
     def fetch(self, word: str) -> CardData:
         raise NotImplementedError
 
-    def fetch_many(self, words: Sequence[str]) -> list[CardData]:
+    def fetch_many(
+        self,
+        words: Sequence[str],
+        workers: int = 1,
+        cache: JsonlCache | None = None,
+    ) -> list[CardData]:
         total = len(words)
-        cards: list[CardData] = []
-        for idx, word in enumerate(words, start=1):
-            logger.info("[%d/%d] Fetching '%s'", idx, total, word)
-            cards.append(self.fetch(word))
-        return cards
+        results: dict[int, CardData] = {}
+        pending: list[tuple[int, str]] = []
+
+        for idx, word in enumerate(words):
+            cached = cache.get(word) if cache is not None else None
+            if cached is not None:
+                results[idx] = cached
+            else:
+                pending.append((idx, word))
+
+        if results:
+            logger.info("Cache hit for %d/%d words", len(results), total)
+
+        if not pending:
+            return [results[i] for i in range(total)]
+
+        done = len(results)
+
+        def _run(word: str) -> CardData:
+            card = self.fetch(word)
+            if cache is not None:
+                cache.set(word, card)
+            return card
+
+        if workers <= 1:
+            for idx, word in pending:
+                done += 1
+                logger.info("[%d/%d] Fetching '%s'", done, total, word)
+                results[idx] = _run(word)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_map = {
+                    pool.submit(_run, word): (idx, word)
+                    for idx, word in pending
+                }
+                for future in as_completed(future_map):
+                    idx, word = future_map[future]
+                    results[idx] = future.result()
+                    done += 1
+                    logger.info("[%d/%d] Completed '%s'", done, total, word)
+
+        return [results[i] for i in range(total)]
 
 
 def create_fetcher(
