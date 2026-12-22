@@ -23,6 +23,7 @@ class FetchMode(StrEnum):
 
 class PromptConfig(BaseModel):
     template_file: Path = Path("prompts/system.md")
+    dwds_template_file: Path = Path("prompts/dwds.md")
 
 
 class TemplateOverride(BaseModel):
@@ -60,6 +61,12 @@ class LLMConfig(BaseModel):
     max_tokens: int | None = None
 
 
+class DWDSConfig(BaseModel):
+    base_url: str = "https://www.dwds.de/wb"
+    timeout: float = 10.0
+    max_examples: int = 5
+
+
 class MethodConfig(BaseModel):
     method: FetchMode = FetchMode.LLM_FETCH
 
@@ -79,6 +86,7 @@ class Settings(BaseSettings):
     words: WordsConfig = WordsConfig()
     anki: AnkiConfig = AnkiConfig()
     llm: LLMConfig = LLMConfig()
+    dwds: DWDSConfig = DWDSConfig()
     method: MethodConfig = MethodConfig()
 
     llm_api_token: SecretStr = Field(

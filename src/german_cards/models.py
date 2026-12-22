@@ -10,7 +10,9 @@ class ExamplePair(BaseModel):
 
 class CardData(BaseModel):
     word: str
-    ipa: str = ""
+    ipa: str = Field(
+        min_length=1, description="Standard German IPA transcription, e.g. tɪʃ"
+    )
     part_of_speech: Literal[
         "noun",
         "verb",
