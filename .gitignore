@@ -10,5 +10,4 @@ wheels/
 .venv
 
 # Configuration
-cards.toml
 .env
