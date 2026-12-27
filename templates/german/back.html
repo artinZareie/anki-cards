@@ -1,37 +1,47 @@
+{% set invalid = ("null", "none", "n/a", "") %}
+{% set gov = card.government if (card.government and card.government|string|trim|lower not in invalid) else none %}
+{% set conj = card.conjugation_present if (card.conjugation_present and card.conjugation_present|string|trim|lower not in invalid) else none %}
+{% set aux = card.auxiliary if (card.auxiliary and card.auxiliary|string|trim|lower not in invalid) else none %}
+{% set prat = card.prateritum if (card.prateritum and card.prateritum|string|trim|lower not in invalid) else none %}
+{% set perf = card.perfekt if (card.perfekt and card.perfekt|string|trim|lower not in invalid) else none %}
+{% set comp = card.comparative if (card.comparative and card.comparative|string|trim|lower not in invalid) else none %}
+{% set sup = card.superlative if (card.superlative and card.superlative|string|trim|lower not in invalid) else none %}
+{% set notes = card.notes if (card.notes and card.notes|string|trim|lower not in invalid) else none %}
+
 <div class="header">
 {% if card.part_of_speech == "noun" %}
-  {% if card.article %}<span class="article-{{ card.article }}">{{ card.article }}</span> {% endif %}{{ card.word }}{% if card.plural %}/pl. die {{ card.plural }}{% endif %}
+  {% if card.article %}<span class="article-{{ card.article }}">{{ card.article }}</span> {% endif %}{{ card.word }}{% if card.plural and card.plural|string|trim|lower not in invalid %}/pl. die {{ card.plural }}{% endif %}
 {% elif card.part_of_speech == "verb" %}
   {{ card.word[:1]|upper }}{{ card.word[1:] }}
-{% elif card.government %}
-  {{ card.word }} ({{ card.government }})
+{% elif gov %}
+  {{ card.word }} ({{ gov }})
 {% else %}
   {{ card.word }}
 {% endif %}
 </div>
 
-{% if card.ipa %}
+{% if card.ipa and card.ipa|string|trim|lower not in invalid %}
 <div class="ipa">/{{ card.ipa.strip("/") }}/</div>
 {% endif %}
 
 {% if card.part_of_speech == "verb" %}
 <div class="section grammar">
-  {% if card.conjugation_present %}<div>{{ card.conjugation_present }}</div>{% endif %}
-  {% if card.auxiliary %}<div>{{ card.auxiliary }}</div>{% endif %}
-  {% set forms = [card.prateritum, card.perfekt, card.government] | select | list %}
+  {% if conj %}<div>{{ conj }}</div>{% endif %}
+  {% if aux %}<div>{{ aux }}</div>{% endif %}
+  {% set forms = [prat, perf, gov] | select | list %}
   {% if forms %}<div>{{ forms | join(" · ") }}</div>{% endif %}
 </div>
 {% elif card.part_of_speech == "adjective" %}
-  {% set grads = [card.comparative, card.superlative] | select | list %}
-  {% if grads or card.government %}
+  {% set grads = [comp, sup] | select | list %}
+  {% if grads or gov %}
   <div class="section grammar">
     {% if grads %}<div>{{ grads | join(" / ") }}</div>{% endif %}
-    {% if card.government %}<div>{{ card.government }}</div>{% endif %}
+    {% if gov %}<div>{{ gov }}</div>{% endif %}
   </div>
   {% endif %}
-{% elif card.government %}
+{% elif gov %}
 <div class="section grammar">
-  <div>{{ card.government }}</div>
+  <div>{{ gov }}</div>
 </div>
 {% endif %}
 
@@ -39,10 +49,11 @@
   <div class="section-title">Meanings &amp; Examples</div>
   <ol class="meanings">
   {% for item in card.meanings %}
+    {% set item_gov = item.government if (item.government and item.government|string|trim|lower not in invalid) else none %}
     <li class="meaning-item">
       <div class="meaning-text">
         {{ item.meaning }}
-        {% if item.government %}<span class="meaning-gov">{{ item.government }}</span>{% endif %}
+        {% if item_gov %}<span class="meaning-gov">{{ item_gov }}</span>{% endif %}
       </div>
       {% if item.examples %}
       <ul class="meaning-examples">
@@ -56,6 +67,6 @@
   </ol>
 </div>
 
-{% if card.notes %}
-<div class="notes">{{ card.notes }}</div>
+{% if notes %}
+<div class="notes">{{ notes }}</div>
 {% endif %}

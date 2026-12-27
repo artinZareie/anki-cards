@@ -836,6 +836,12 @@ class GermanCardsApp:
             color=p.text_muted,
             weight=ft.FontWeight.W_500,
         )
+        self.progress_pct_text = ft.Text(
+            f"{int(self.progress_value * 100)}%",
+            size=12,
+            weight=ft.FontWeight.W_700,
+            color=p.accent,
+        )
 
         # Terminal-style log output
         log_controls = self._build_log_lines()
@@ -924,6 +930,8 @@ class GermanCardsApp:
                         controls=[cache_switch, refresh_switch, dry_run_switch],
                     ),
                     ft.Row(
+                        spacing=10,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
                             ft.TextField(
                                 label="LLM Smart Filter (optional — regenerates only matching words)",
@@ -935,7 +943,14 @@ class GermanCardsApp:
                                 filled=True,
                                 expand=True,
                                 on_change=self._on_llm_filter_change,
-                            )
+                            ),
+                            ft.OutlinedButton(
+                                content="Filter Only",
+                                icon=ft.Icons.FILTER_LIST_ROUNDED,
+                                disabled=self.is_running,
+                                tooltip="Run LLM filter only and load matched words into the editor (no card regeneration)",
+                                on_click=lambda e: self.page.run_task(self._run_filter_only),
+                            ),
                         ],
                     ),
                     ft.Row(
@@ -953,12 +968,7 @@ class GermanCardsApp:
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     self.progress_text,
-                                    ft.Text(
-                                        f"{int(self.progress_value * 100)}%",
-                                        size=12,
-                                        weight=ft.FontWeight.W_700,
-                                        color=p.accent,
-                                    ),
+                                    self.progress_pct_text,
                                 ],
                             ),
                             self.progress_bar,
@@ -2019,6 +2029,93 @@ class GermanCardsApp:
                 self._toast(f"AnkiConnect unreachable: {exc}", kind="error")
         self._refresh_view()
 
+    async def _run_filter_only(self) -> None:
+        if self.is_running:
+            return
+        criteria = self.llm_filter_query.strip()
+        if not criteria:
+            self._toast("Enter a filter criterion first!", kind="warning")
+            return
+
+        self.is_running = True
+        self.progress_value = 0.0
+        self.progress_label = "Gathering words for LLM filter..."
+        self._refresh_view()
+
+        mode = self.settings.anki.deck_mode
+        loop = asyncio.get_running_loop()
+
+        try:
+            if mode == DeckMode.MIGRATE:
+                source_deck = self.settings.anki.source_deck.strip()
+                if not source_deck:
+                    self._toast("Select a Source Deck first!", kind="warning")
+                    return
+                client = AnkiConnectClient(self.settings)
+                notes = await asyncio.to_thread(client.fetch_deck_notes, source_deck)
+                words = _extract_unique_deck_words(notes)
+            elif mode == DeckMode.REPLACE_DECK:
+                client = AnkiConnectClient(self.settings)
+                notes = await asyncio.to_thread(
+                    client.fetch_deck_notes, self.settings.anki.deck
+                )
+                self.deck_notes = notes
+                self.anki_connected = True
+                words = _extract_unique_deck_words(notes)
+            else:
+                words = _parse_words_text(self.words_raw)
+
+            if not words:
+                self._toast("No words found to filter!", kind="warning")
+                return
+
+            def on_filter_batch(done_b: int, total_b: int, matched_so_far: int) -> None:
+                pct = done_b / max(total_b, 1)
+
+                def _tick() -> None:
+                    self.progress_value = pct
+                    self.progress_label = f"LLM filter batch {done_b}/{total_b} ({matched_so_far} matched)..."
+                    if self.active_nav == 0:
+                        self.progress_bar.value = pct
+                        self.progress_text.value = self.progress_label
+                        self.progress_pct_text.value = f"{int(pct * 100)}%"
+                        self.log_list.controls = self._build_log_lines()
+                        self.page.update()
+
+                loop.call_soon_threadsafe(_tick)
+
+            matched = await asyncio.to_thread(
+                filter_words_with_llm,
+                words,
+                criteria,
+                self.settings,
+                on_batch=on_filter_batch,
+            )
+
+            self.progress_value = 1.0
+            self.progress_label = f"Filter matched {len(matched)}/{len(words)} words"
+            if not matched:
+                self._append_log("WARN", f"Filter Only matched 0/{len(words)} words.")
+                self._toast("LLM filter matched 0 words.", kind="warning")
+                return
+
+            self.words_raw = "\n".join(matched)
+            self._append_log(
+                "SUCCESS",
+                f"Filter Only matched {len(matched)}/{len(words)} words — loaded into Word List Editor.",
+            )
+            self._toast(
+                f"Matched {len(matched)}/{len(words)} words! Loaded into Word List Editor.",
+                kind="success",
+            )
+        except Exception as exc:
+            self._append_log("ERROR", f"Filter Only failed: {exc}")
+            self._toast(f"Filter failed: {exc}", kind="error")
+            self.progress_label = f"Failed: {exc}"
+        finally:
+            self.is_running = False
+            self._refresh_view()
+
     async def _run_pipeline(self, *, sync_anki: bool) -> None:
         if self.is_running:
             return
@@ -2157,6 +2254,7 @@ class GermanCardsApp:
                     if self.active_nav == 0:
                         self.progress_bar.value = pct
                         self.progress_text.value = self.progress_label
+                        self.progress_pct_text.value = f"{int(pct * 100)}%"
                         self.log_list.controls = self._build_log_lines()
                         self.page.update()
 

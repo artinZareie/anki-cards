@@ -1,3 +1,8 @@
+{% set invalid = ("null", "none", "n/a", "") %}
+{% set forms = card.word_forms if (card.word_forms and card.word_forms|string|trim|lower not in invalid) else none %}
+{% set preps = card.prepositions if (card.prepositions and card.prepositions|string|trim|lower not in invalid) else none %}
+{% set notes = card.notes if (card.notes and card.notes|string|trim|lower not in invalid) else none %}
+
 <div class="header-row">
   <span class="header">{{ card.word }}</span>
   {% if card.part_of_speech %}
@@ -6,16 +11,16 @@
 </div>
 
 {% set ipas = [] %}
-{% if card.us_ipa %}{% set _ = ipas.append("US /" ~ card.us_ipa.strip("/") ~ "/") %}{% endif %}
-{% if card.uk_ipa and card.uk_ipa != card.us_ipa %}{% set _ = ipas.append("UK /" ~ card.uk_ipa.strip("/") ~ "/") %}{% endif %}
+{% if card.us_ipa and card.us_ipa|string|trim|lower not in invalid %}{% set _ = ipas.append("US /" ~ card.us_ipa.strip("/") ~ "/") %}{% endif %}
+{% if card.uk_ipa and card.uk_ipa|string|trim|lower not in invalid and card.uk_ipa != card.us_ipa %}{% set _ = ipas.append("UK /" ~ card.uk_ipa.strip("/") ~ "/") %}{% endif %}
 {% if ipas %}
 <div class="ipa">{{ ipas | join(" · ") }}</div>
 {% endif %}
 
-{% if card.word_forms or card.prepositions %}
+{% if forms or preps %}
 <div class="section grammar">
-  {% if card.word_forms %}<div><span class="grammar-label">Forms:</span> {{ card.word_forms }}</div>{% endif %}
-  {% if card.prepositions %}<div><span class="grammar-label">Prepositions:</span> {{ card.prepositions }}</div>{% endif %}
+  {% if forms %}<div><span class="grammar-label">Forms:</span> {{ forms }}</div>{% endif %}
+  {% if preps %}<div><span class="grammar-label">Prepositions:</span> {{ preps }}</div>{% endif %}
 </div>
 {% endif %}
 
@@ -23,10 +28,11 @@
   <div class="section-title">Meanings &amp; Examples</div>
   <ol class="meanings">
   {% for item in card.meanings %}
+    {% set item_prep = item.preposition if (item.preposition and item.preposition|string|trim|lower not in invalid) else none %}
     <li class="meaning-item">
       <div class="meaning-text">
         {{ item.meaning }}
-        {% if item.preposition %}<span class="meaning-prep">{{ item.preposition }}</span>{% endif %}
+        {% if item_prep %}<span class="meaning-prep">{{ item_prep }}</span>{% endif %}
       </div>
       {% if item.examples %}
       <ul class="meaning-examples">
@@ -44,11 +50,13 @@
 <div class="section synonyms-row">
   <span class="section-title">Synonyms:</span>
   {% for syn in card.synonyms %}
+  {% if syn and syn|string|trim|lower not in invalid %}
   <span class="syn-chip">{{ syn }}</span>
+  {% endif %}
   {% endfor %}
 </div>
 {% endif %}
 
-{% if card.notes %}
-<div class="notes">{{ card.notes }}</div>
+{% if notes %}
+<div class="notes">{{ notes }}</div>
 {% endif %}
