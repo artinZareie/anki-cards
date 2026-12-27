@@ -4,8 +4,25 @@ from pydantic import BaseModel, Field
 
 
 class ExamplePair(BaseModel):
-    de: str
-    en: str
+    de: str = Field(
+        min_length=1,
+        description="Complete, natural German example sentence with proper punctuation",
+    )
+    en: str = Field(
+        min_length=1,
+        description="Natural English translation of the German sentence",
+    )
+
+
+class MeaningEntry(BaseModel):
+    meaning: str = Field(
+        min_length=1,
+        description="Concise English meaning (1-4 words)",
+    )
+    examples: list[ExamplePair] = Field(
+        min_length=1,
+        description="2-3 short, complete German example sentences illustrating this specific meaning",
+    )
 
 
 class CardData(BaseModel):
@@ -21,8 +38,10 @@ class CardData(BaseModel):
         "preposition",
         "phrase",
     ]
-    meanings: list[str] = Field(min_length=1)
-    examples: list[ExamplePair] = Field(default_factory=list)
+    meanings: list[MeaningEntry] = Field(
+        min_length=1,
+        description="Distinct English meanings ordered by frequency, each with its own examples",
+    )
     article: Literal["der", "die", "das"] | None = None
     plural: str | None = None
     conjugation_present: str | None = None

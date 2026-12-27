@@ -14,9 +14,13 @@
 .section { margin-top: 14px; }
 .section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #6b7280; letter-spacing: 0.05em; }
 .grammar { font-size: 16px; color: #374151; margin-top: 4px; }
-.meanings { margin: 4px 0 0 18px; padding: 0; }
-.example { margin-top: 6px; font-size: 16px; }
-.example-en { color: #4b5563; }
+.meanings { margin: 6px 0 0 22px; padding: 0; }
+.meaning-item { margin-bottom: 12px; }
+.meaning-item:last-child { margin-bottom: 0; }
+.meaning-text { font-weight: 600; color: #111827; }
+.meaning-examples { list-style-type: none; margin: 4px 0 0 0; padding: 0; }
+.example { margin-top: 4px; font-size: 15px; line-height: 1.45; color: #374151; }
+.example-en { color: #6b7280; }
 .notes { margin-top: 14px; font-size: 14px; color: #4b5563; border-top: 1px solid #e5e7eb; padding-top: 10px; }
 .article-der { color: #1d4ed8; }
 .article-die { color: #b91c1c; }

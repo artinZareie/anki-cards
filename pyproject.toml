@@ -1,7 +1,7 @@
 [project]
 name = "german-cards"
-version = "0.1.0"
-description = "Generate Anki decks from German word lists"
+version = "0.2.0"
+description = "Generate and sync German Anki flashcards with CLI and modern Flet GUI"
 readme = "README.md"
 authors = [
     { name = "Artin Zarei", email = "artin.zareie@yahoo.com" }
@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "flet>=1.0.0",
     "genanki>=0.13.1",
     "jinja2>=3.1.6",
     "openai>=3.74.1",
@@ -18,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 german-cards = "german_cards.main:main"
+german-cards-gui = "german_cards.gui:launch"
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]

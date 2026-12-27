@@ -12,7 +12,8 @@ from pydantic_settings import (
 
 class DeckMode(StrEnum):
     APPEND = "append"
-    REPLACE = "replace"
+    REPLACE_DECK = "replace-deck"
+    REPLACE_WORDS = "replace-words"
     DRY_RUN = "dry-run"
 
 
@@ -124,3 +125,61 @@ class Settings(BaseSettings):
 
 def load_settings(**overrides) -> Settings:
     return Settings(**overrides)
+
+
+def _toml_str(value: str | Path) -> str:
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def save_settings_to_toml(settings: Settings, path: str | Path = "cards.toml") -> Path:
+    lines = [
+        "[prompt]",
+        f"template_file = {_toml_str(settings.prompt.template_file)}",
+        f"dwds_template_file = {_toml_str(settings.prompt.dwds_template_file)}",
+        "",
+        "[style]",
+        f"css_file = {_toml_str(settings.style.css_file)}",
+        f"front_file = {_toml_str(settings.style.front_file)}",
+        f"back_file = {_toml_str(settings.style.back_file)}",
+        "",
+        "[words]",
+        f"file = {_toml_str(settings.words.file or Path('words.txt'))}",
+        "",
+        "[anki]",
+        f"url = {_toml_str(settings.anki.url)}",
+        f"port = {settings.anki.port}",
+        f"username = {_toml_str(settings.anki.username)}",
+        f"password = {_toml_str(settings.anki.password.get_secret_value())}",
+        f"deck = {_toml_str(settings.anki.deck)}",
+        '# Modes: "append", "replace-deck", "replace-words", "dry-run"',
+        f"deck_mode = {_toml_str(settings.anki.deck_mode.value)}",
+        f"note_type = {_toml_str(settings.anki.note_type)}",
+        f"timeout = {settings.anki.timeout}",
+        "",
+        "[llm]",
+        f"base_url = {_toml_str(settings.llm.base_url)}",
+        f"model = {_toml_str(settings.llm.model)}",
+        f"temperature = {settings.llm.temperature}",
+    ]
+    if settings.llm.max_tokens is not None:
+        lines.append(f"max_tokens = {settings.llm.max_tokens}")
+    lines.extend([
+        "",
+        "[dwds]",
+        f"base_url = {_toml_str(settings.dwds.base_url)}",
+        f"timeout = {settings.dwds.timeout}",
+        f"max_examples = {settings.dwds.max_examples}",
+        "",
+        "[cache]",
+        f"enabled = {'true' if settings.cache.enabled else 'false'}",
+        f"file = {_toml_str(settings.cache.file)}",
+        "",
+        "[method]",
+        f"method = {_toml_str(settings.method.method.value)}",
+        f"workers = {settings.method.workers}",
+        "",
+    ])
+    out = Path(path)
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out

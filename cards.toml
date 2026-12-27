@@ -16,6 +16,8 @@ port = 8765
 username = ""
 password = ""
 deck = "German::Vocab"
+# Modes: "append" (don't touch existing cards), "replace-deck" (replace every card in target deck),
+# "replace-words" (replace/add all words in word list), "dry-run"
 deck_mode = "append"
 note_type = "GermanCard"
 timeout = 10.0

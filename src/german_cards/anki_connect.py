@@ -1,8 +1,12 @@
 import json
 import logging
+import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.request import Request, urlopen
+
+from bs4 import BeautifulSoup
 
 from german_cards.config import DeckMode, Settings
 from german_cards.models import CardData
@@ -10,9 +14,43 @@ from german_cards.renderer import TemplateRenderer
 
 logger = logging.getLogger(__name__)
 
+_SOUND_TAG_RE = re.compile(r"\[sound:[^\]]+\]")
+
 
 class AnkiConnectError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class AnkiNote:
+    note_id: int
+    model_name: str
+    word: str
+    front_field: str
+    back_field: str | None
+    tags: tuple[str, ...] = ()
+
+
+def extract_word_from_html(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    text = soup.get_text(" ", strip=True)
+    text = _SOUND_TAG_RE.sub("", text)
+    return " ".join(text.split())
+
+
+def normalize_word(word: str) -> str:
+    return " ".join(word.strip().lower().split())
+
+
+def word_match_keys(word: str) -> set[str]:
+    norm = normalize_word(word)
+    if not norm:
+        return set()
+    keys = {norm}
+    parts = norm.split(maxsplit=1)
+    if len(parts) == 2 and parts[0] in {"der", "die", "das"}:
+        keys.add(parts[1])
+    return keys
 
 
 class AnkiConnectClient:
@@ -37,6 +75,12 @@ class AnkiConnectClient:
         if data.get("error"):
             raise AnkiConnectError(f"{action}: {data['error']}")
         return data.get("result")
+
+    def ping(self) -> int:
+        return int(self.invoke("version") or 0)
+
+    def fetch_deck_names(self) -> list[str]:
+        return sorted(self.invoke("deckNames") or [])
 
     def ensure_deck(self, deck_name: str) -> None:
         self.invoke("createDeck", deck=deck_name)
@@ -64,6 +108,54 @@ class AnkiConnectClient:
                 model={"name": model_name, "css": css},
             )
 
+    def fetch_deck_notes(self, deck_name: str) -> list[AnkiNote]:
+        note_ids = self.invoke("findNotes", query=f'deck:"{deck_name}"') or []
+        if not note_ids:
+            return []
+        infos = self.invoke("notesInfo", notes=note_ids) or []
+        notes: list[AnkiNote] = []
+        for info in infos:
+            fields: dict[str, dict[str, Any]] = info.get("fields") or {}
+            if not fields:
+                continue
+            field_names = list(fields.keys())
+            front_field = "Front" if "Front" in fields else field_names[0]
+            back_field = (
+                "Back"
+                if "Back" in fields
+                else (field_names[1] if len(field_names) > 1 else None)
+            )
+            front_html = str(fields[front_field].get("value", ""))
+            word = extract_word_from_html(front_html)
+            notes.append(
+                AnkiNote(
+                    note_id=int(info["noteId"]),
+                    model_name=str(info.get("modelName", "")),
+                    word=word,
+                    front_field=front_field,
+                    back_field=back_field,
+                    tags=tuple(info.get("tags") or ()),
+                )
+            )
+        return notes
+
+    def update_note_fields(self, note_id: int, fields: dict[str, str]) -> None:
+        self.invoke("updateNoteFields", note={"id": note_id, "fields": fields})
+
+    def sync_pos_tag(self, note: AnkiNote, part_of_speech: str) -> None:
+        target_tag = f"pos::{part_of_speech}"
+        old_pos_tags = [
+            tag for tag in note.tags if tag.startswith("pos::") and tag != target_tag
+        ]
+        if old_pos_tags:
+            self.invoke(
+                "removeTags",
+                notes=[note.note_id],
+                tags=" ".join(old_pos_tags),
+            )
+        if target_tag not in note.tags:
+            self.invoke("addTags", notes=[note.note_id], tags=target_tag)
+
     def clear_deck(self, deck_name: str) -> int:
         note_ids = self.invoke("findNotes", query=f'deck:"{deck_name}"') or []
         if note_ids:
@@ -71,54 +163,180 @@ class AnkiConnectClient:
         return len(note_ids)
 
     def add_notes(self, notes: list[dict[str, Any]]) -> list[int | None]:
+        if not notes:
+            return []
         return self.invoke("addNotes", notes=notes) or []
+
+
+def _build_note_payload(
+    card: CardData,
+    deck_name: str,
+    model_name: str,
+    renderer: TemplateRenderer,
+) -> dict[str, Any]:
+    return {
+        "deckName": deck_name,
+        "modelName": model_name,
+        "fields": {
+            "Front": renderer.render_front(card),
+            "Back": renderer.render_back(card),
+        },
+        "options": {
+            "allowDuplicate": False,
+            "duplicateScope": "deck",
+        },
+        "tags": [f"pos::{card.part_of_speech}"],
+    }
+
+
+def _index_existing_notes(notes: Sequence[AnkiNote]) -> dict[str, list[AnkiNote]]:
+    index: dict[str, list[AnkiNote]] = {}
+    for note in notes:
+        for key in word_match_keys(note.word):
+            index.setdefault(key, []).append(note)
+    return index
+
+
+def _update_note_in_place(
+    client: AnkiConnectClient,
+    note: AnkiNote,
+    card: CardData,
+    renderer: TemplateRenderer,
+) -> None:
+    updated_fields: dict[str, str] = {
+        note.front_field: renderer.render_front(card),
+    }
+    if note.back_field is not None:
+        updated_fields[note.back_field] = renderer.render_back(card)
+    client.update_note_fields(note.note_id, updated_fields)
+    client.sync_pos_tag(note, card.part_of_speech)
 
 
 def push_to_anki(
     cards: Sequence[CardData],
     settings: Settings,
     renderer: TemplateRenderer,
-) -> list[int | None]:
+    *,
+    source_words: Sequence[str] | None = None,
+    existing_notes: Sequence[AnkiNote] | None = None,
+    client: AnkiConnectClient | None = None,
+) -> dict[str, int]:
     deck_name = settings.anki.deck
     model_name = settings.anki.note_type
     mode = settings.anki.deck_mode
 
-    notes = [
-        {
-            "deckName": deck_name,
-            "modelName": model_name,
-            "fields": {
-                "Front": renderer.render_front(card),
-                "Back": renderer.render_back(card),
-            },
-            "options": {
-                "allowDuplicate": False,
-                "duplicateScope": "deck",
-            },
-            "tags": [f"pos::{card.part_of_speech}"],
-        }
-        for card in cards
-    ]
-
     if mode == DeckMode.DRY_RUN:
-        logger.info("Dry run: would push %d notes to '%s'", len(notes), deck_name)
-        return []
+        logger.info("Dry run: would sync %d cards to '%s'", len(cards), deck_name)
+        return {"added": 0, "updated": 0, "skipped": len(cards)}
 
-    client = AnkiConnectClient(settings)
+    client = client or AnkiConnectClient(settings)
     client.ensure_deck(deck_name)
     client.ensure_model(model_name, renderer.css)
 
-    if mode == DeckMode.REPLACE:
-        deleted = client.clear_deck(deck_name)
-        logger.info("Cleared %d existing notes from '%s'", deleted, deck_name)
+    if existing_notes is None:
+        existing_notes = client.fetch_deck_notes(deck_name)
 
-    results = client.add_notes(notes)
-    added = sum(1 for r in results if r is not None)
-    skipped = len(results) - added
-    logger.info(
-        "Synced to Anki deck '%s': %d added, %d skipped",
-        deck_name,
-        added,
-        skipped,
-    )
-    return results
+    existing_index = _index_existing_notes(existing_notes)
+
+    if mode == DeckMode.APPEND:
+        new_payloads: list[dict[str, Any]] = []
+        skipped = 0
+        for idx, card in enumerate(cards):
+            keys = word_match_keys(card.word)
+            if source_words and idx < len(source_words):
+                keys |= word_match_keys(source_words[idx])
+            if any(k in existing_index for k in keys):
+                skipped += 1
+                continue
+            new_payloads.append(
+                _build_note_payload(card, deck_name, model_name, renderer)
+            )
+        results = client.add_notes(new_payloads)
+        added = sum(1 for r in results if r is not None)
+        skipped += len(results) - added
+        logger.info(
+            "Synced '%s' (append): %d added, %d skipped (existing untouched)",
+            deck_name,
+            added,
+            skipped,
+        )
+        return {"added": added, "updated": 0, "skipped": skipped}
+
+    if mode == DeckMode.REPLACE_DECK:
+        card_by_key: dict[str, CardData] = {}
+        for idx, card in enumerate(cards):
+            for k in word_match_keys(card.word):
+                card_by_key[k] = card
+            if source_words and idx < len(source_words):
+                for k in word_match_keys(source_words[idx]):
+                    card_by_key[k] = card
+
+        updated = 0
+        skipped = 0
+        for note in existing_notes:
+            matched_card = None
+            for k in word_match_keys(note.word):
+                if k in card_by_key:
+                    matched_card = card_by_key[k]
+                    break
+            if matched_card is None:
+                logger.warning(
+                    "No regenerated card found for note %d ('%s'); skipping",
+                    note.note_id,
+                    note.word,
+                )
+                skipped += 1
+                continue
+            _update_note_in_place(client, note, matched_card, renderer)
+            updated += 1
+
+        logger.info(
+            "Synced '%s' (replace-deck): %d updated in-place, %d skipped",
+            deck_name,
+            updated,
+            skipped,
+        )
+        return {"added": 0, "updated": updated, "skipped": skipped}
+
+    if mode == DeckMode.REPLACE_WORDS:
+        updated = 0
+        updated_ids: set[int] = set()
+        new_payloads: list[dict[str, Any]] = []
+
+        for idx, card in enumerate(cards):
+            keys = word_match_keys(card.word)
+            if source_words and idx < len(source_words):
+                keys |= word_match_keys(source_words[idx])
+
+            matched_notes: list[AnkiNote] = []
+            seen_ids: set[int] = set()
+            for k in keys:
+                for note in existing_index.get(k, ()):
+                    if note.note_id not in seen_ids:
+                        seen_ids.add(note.note_id)
+                        matched_notes.append(note)
+
+            if matched_notes:
+                for note in matched_notes:
+                    if note.note_id not in updated_ids:
+                        _update_note_in_place(client, note, card, renderer)
+                        updated_ids.add(note.note_id)
+                        updated += 1
+            else:
+                new_payloads.append(
+                    _build_note_payload(card, deck_name, model_name, renderer)
+                )
+
+        results = client.add_notes(new_payloads)
+        added = sum(1 for r in results if r is not None)
+        skipped = len(results) - added
+        logger.info(
+            "Synced '%s' (replace-words): %d updated in-place, %d added, %d skipped",
+            deck_name,
+            updated,
+            added,
+            skipped,
+        )
+        return {"added": added, "updated": updated, "skipped": skipped}
+
+    raise ValueError(f"Unsupported deck mode: {mode}")

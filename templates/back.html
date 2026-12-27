@@ -36,22 +36,22 @@
 {% endif %}
 
 <div class="section">
-  <div class="section-title">Meanings</div>
+  <div class="section-title">Meanings &amp; Examples</div>
   <ol class="meanings">
-  {% for meaning in card.meanings %}
-    <li>{{ meaning }}</li>
+  {% for item in card.meanings %}
+    <li class="meaning-item">
+      <div class="meaning-text">{{ item.meaning }}</div>
+      {% if item.examples %}
+      <ul class="meaning-examples">
+        {% for ex in item.examples %}
+        <li class="example">E.g. {{ ex.de }} = <span class="example-en">{{ ex.en }}</span></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </li>
   {% endfor %}
   </ol>
 </div>
-
-{% if card.examples %}
-<div class="section">
-  <div class="section-title">Examples</div>
-  {% for ex in card.examples %}
-  <div class="example">E.g. {{ ex.de }} = <span class="example-en">{{ ex.en }}</span></div>
-  {% endfor %}
-</div>
-{% endif %}
 
 {% if card.notes %}
 <div class="notes">{{ card.notes }}</div>

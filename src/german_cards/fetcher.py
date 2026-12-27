@@ -1,6 +1,7 @@
 import logging
+import threading
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from german_cards.cache import JsonlCache
@@ -9,6 +10,8 @@ from german_cards.models import CardData
 from german_cards.renderer import TemplateRenderer
 
 logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[[int, int, str, bool, CardData], None]
 
 
 class WordFetcher(ABC):
@@ -21,25 +24,32 @@ class WordFetcher(ABC):
         words: Sequence[str],
         workers: int = 1,
         cache: JsonlCache | None = None,
+        *,
+        on_progress: ProgressCallback | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> list[CardData]:
         total = len(words)
         results: dict[int, CardData] = {}
         pending: list[tuple[int, str]] = []
+        done = 0
 
         for idx, word in enumerate(words):
+            if cancel_event is not None and cancel_event.is_set():
+                break
             cached = cache.get(word) if cache is not None else None
             if cached is not None:
                 results[idx] = cached
+                done += 1
+                if on_progress is not None:
+                    on_progress(done, total, word, True, cached)
             else:
                 pending.append((idx, word))
 
         if results:
             logger.info("Cache hit for %d/%d words", len(results), total)
 
-        if not pending:
-            return [results[i] for i in range(total)]
-
-        done = len(results)
+        if not pending or (cancel_event is not None and cancel_event.is_set()):
+            return [results[i] for i in sorted(results)]
 
         def _run(word: str) -> CardData:
             card = self.fetch(word)
@@ -49,9 +59,14 @@ class WordFetcher(ABC):
 
         if workers <= 1:
             for idx, word in pending:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                logger.info("[%d/%d] Fetching '%s'", done + 1, total, word)
+                card = _run(word)
+                results[idx] = card
                 done += 1
-                logger.info("[%d/%d] Fetching '%s'", done, total, word)
-                results[idx] = _run(word)
+                if on_progress is not None:
+                    on_progress(done, total, word, False, card)
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 future_map = {
@@ -59,12 +74,19 @@ class WordFetcher(ABC):
                     for idx, word in pending
                 }
                 for future in as_completed(future_map):
+                    if cancel_event is not None and cancel_event.is_set():
+                        for f in future_map:
+                            f.cancel()
+                        break
                     idx, word = future_map[future]
-                    results[idx] = future.result()
+                    card = future.result()
+                    results[idx] = card
                     done += 1
                     logger.info("[%d/%d] Completed '%s'", done, total, word)
+                    if on_progress is not None:
+                        on_progress(done, total, word, False, card)
 
-        return [results[i] for i in range(total)]
+        return [results[i] for i in sorted(results)]
 
 
 def create_fetcher(
