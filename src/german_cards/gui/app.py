@@ -7,7 +7,9 @@ import threading
 from pathlib import Path
 
 import flet as ft
-from pydantic import SecretStr
+from enum import Enum
+from typing import Any
+from pydantic import BaseModel, SecretStr
 
 from german_cards.anki_connect import (
     AnkiConnectClient,
@@ -18,8 +20,8 @@ from german_cards.anki_connect import (
 )
 from german_cards.apkg import generate_apkg
 from german_cards.cache import JsonlCache
-from german_cards.config import DeckMode, FetchMode, Settings, load_settings, save_settings_to_toml
-from german_cards.fetcher import create_fetcher
+from german_cards.config import DeckMode, Settings, load_settings, save_settings_to_toml
+from german_cards.fetcher import create_fetcher, list_fetchers
 from german_cards.llm_filter import filter_words_with_llm
 from german_cards.gui.card_preview import (
     build_back_face,
@@ -47,7 +49,6 @@ MODE_DESCRIPTIONS: dict[DeckMode, str] = {
     DeckMode.REPLACE_DECK: "Fetch every card in the target Anki deck, regenerate & update in-place.",
     DeckMode.REPLACE_WORDS: "Update matching words in-place, add missing ones, leave others untouched.",
     DeckMode.MIGRATE: "Fetch words from an old source deck, regenerate & write into the new target deck (source untouched).",
-    DeckMode.DRY_RUN: "Generate & preview without modifying your Anki deck.",
 }
 
 
@@ -117,7 +118,8 @@ class GermanCardsApp:
         self.anki_search_query: str = ""
 
         # Templates Editor state
-        self.active_template_key: str = "schema"
+        self.active_template_key: str = "schema_file"
+        self._settings_bindings: list[tuple[BaseModel, str, ft.Control, type]] = []
         self.force_refresh: bool = False
         self.llm_filter_query: str = ""
         self.template_buffers: dict[str, str] = {}
@@ -183,12 +185,8 @@ class GermanCardsApp:
 
     def _template_paths(self) -> dict[str, tuple[str, Path]]:
         return {
-            "schema": (self.settings.style.schema_file.name, self.settings.style.schema_file),
-            "scrape": (self.settings.prompt.dwds_template_file.name, self.settings.prompt.dwds_template_file),
-            "system": (self.settings.prompt.template_file.name, self.settings.prompt.template_file),
-            "front": (self.settings.style.front_file.name, self.settings.style.front_file),
-            "back": (self.settings.style.back_file.name, self.settings.style.back_file),
-            "css": (self.settings.style.css_file.name, self.settings.style.css_file),
+            key: (f"{key.replace('_file', '').replace('_', ' ').title()} ({path.name})", path)
+            for key, path in self.settings.active_template_files().items()
         }
 
     def _load_template_buffers(self) -> None:
@@ -535,7 +533,7 @@ class GermanCardsApp:
                                         color=p.text,
                                     ),
                                     pill_badge(
-                                        self.settings.method.method.value.upper(),
+                                        self.settings.method.engine.upper(),
                                         fg=p.accent,
                                         bg=p.accent_soft,
                                         icon=ft.Icons.BOLT_ROUNDED,
@@ -670,7 +668,7 @@ class GermanCardsApp:
             multiline=True,
             min_lines=12,
             max_lines=16,
-            hint_text="Enter one German word or phrase per line...\n# Lines starting with # are ignored",
+            hint_text="Enter one item per line...\n# Lines starting with # are ignored",
             text_style=ft.TextStyle(font_family="monospace", size=14, color=p.text),
             bgcolor=p.surface_alt,
             filled=True,
@@ -741,11 +739,8 @@ class GermanCardsApp:
         # Right column: Pipeline Controls + Progress + Console
         mode_buttons: list[ft.Control] = []
         mode_labels = [
-            (DeckMode.APPEND, "Append"),
-            (DeckMode.REPLACE_DECK, "Replace Deck"),
-            (DeckMode.REPLACE_WORDS, "Replace Words"),
-            (DeckMode.MIGRATE, "Migrate"),
-            (DeckMode.DRY_RUN, "Dry Run"),
+            (m, m.value.replace("-", " ").title())
+            for m in DeckMode
         ]
         for mode_enum, label in mode_labels:
             active = self.settings.anki.deck_mode == mode_enum
@@ -770,18 +765,19 @@ class GermanCardsApp:
                 )
             )
 
+        fetchers = list_fetchers()
         method_dd = ft.Dropdown(
             label="Fetch Engine",
-            value=self.settings.method.method.value,
+            value=self.settings.method.engine,
             options=[
-                ft.DropdownOption(key=FetchMode.DICTIONARY_FETCH.value, text=f"{self.settings.method.scraper.value.upper()} Scrape + LLM (Recommended)"),
-                ft.DropdownOption(key=FetchMode.LLM_FETCH.value, text="Direct LLM Only"),
+                ft.DropdownOption(key=spec.id, text=spec.label)
+                for spec in fetchers
             ],
             border=input_border(p),
             bgcolor=p.surface_alt,
             filled=True,
             expand=True,
-            on_select=self._on_method_select,
+            on_select=self._on_engine_select,
         )
 
         workers_label = ft.Text(
@@ -818,6 +814,13 @@ class GermanCardsApp:
             value=self.force_refresh,
             active_color=p.warning,
             on_change=self._on_refresh_toggle,
+        )
+
+        dry_run_switch = ft.Switch(
+            label="Dry Run",
+            value=self.settings.anki.dry_run,
+            active_color=p.info,
+            on_change=self._on_dry_run_toggle,
         )
 
         self.progress_bar = ft.ProgressBar(
@@ -912,17 +915,28 @@ class GermanCardsApp:
                     ft.Row(
                         spacing=12,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[method_dd, cache_switch, refresh_switch],
+                        controls=[method_dd],
                     ),
-                    ft.TextField(
-                        label="LLM Smart Filter (optional — regenerates only matching words)",
-                        value=self.llm_filter_query,
-                        hint_text="e.g. words that require a preposition (time, places, verbs, nouns)",
-                        prefix_icon=ft.Icons.FILTER_ALT_ROUNDED,
-                        border=input_border(p),
-                        bgcolor=p.surface_alt,
-                        filled=True,
-                        on_change=self._on_llm_filter_change,
+                    ft.Row(
+                        spacing=18,
+                        wrap=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[cache_switch, refresh_switch, dry_run_switch],
+                    ),
+                    ft.Row(
+                        controls=[
+                            ft.TextField(
+                                label="LLM Smart Filter (optional — regenerates only matching words)",
+                                value=self.llm_filter_query,
+                                hint_text="e.g. words that require a preposition",
+                                prefix_icon=ft.Icons.FILTER_ALT_ROUNDED,
+                                border=input_border(p),
+                                bgcolor=p.surface_alt,
+                                filled=True,
+                                expand=True,
+                                on_change=self._on_llm_filter_change,
+                            )
+                        ],
                     ),
                     ft.Row(
                         spacing=12,
@@ -1586,7 +1600,7 @@ class GermanCardsApp:
                                     color=p.text,
                                 ),
                                 ft.Text(
-                                    f"Editing {current_path}",
+                                    f"Profile: {self.settings.profile.capitalize()}  •  {current_path}",
                                     size=13,
                                     color=p.text_muted,
                                 ),
@@ -1626,29 +1640,136 @@ class GermanCardsApp:
         )
 
     # ------------------------------------------------------------------
-    # VIEW 4: SETTINGS
+    # VIEW 4: SETTINGS (100% Config-Driven Introspection)
     # ------------------------------------------------------------------
+    def _build_model_section_card(
+        self,
+        title: str,
+        model: BaseModel,
+        *,
+        skip_fields: set[str] | None = None,
+        extra_footer: list[ft.Control] | None = None,
+    ) -> ft.Container:
+        p = self.p
+        skip = skip_fields or set()
+        controls: list[ft.Control] = [
+            ft.Text(title, size=16, weight=ft.FontWeight.W_700, color=p.text)
+        ]
+
+        fetcher_ids = [spec.id for spec in list_fetchers()]
+
+        for field_name, field_info in type(model).model_fields.items():
+            if field_name in skip:
+                continue
+            val = getattr(model, field_name)
+            # Skip complex nested dicts (like pos_overrides) in flat form
+            if isinstance(val, (dict, list)):
+                continue
+
+            label = field_name.replace("_", " ").title()
+
+            if isinstance(val, bool):
+                ctrl: ft.Control = ft.Switch(
+                    label=label,
+                    value=val,
+                    active_color=p.accent,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, bool))
+            elif isinstance(val, Enum):
+                enum_cls = type(val)
+                ctrl = ft.Dropdown(
+                    label=label,
+                    value=val.value,
+                    options=[
+                        ft.DropdownOption(key=m.value, text=m.value)
+                        for m in enum_cls
+                    ],
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, enum_cls))
+            elif field_name == "engine":
+                ctrl = ft.Dropdown(
+                    label=label,
+                    value=str(val),
+                    options=[
+                        ft.DropdownOption(key=spec.id, text=f"{spec.label} ({spec.id})")
+                        for spec in list_fetchers()
+                    ]
+                    if str(val) in fetcher_ids
+                    else [ft.DropdownOption(key=str(val), text=str(val))],
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, str))
+            elif isinstance(val, SecretStr):
+                ctrl = ft.TextField(
+                    label=label,
+                    value=val.get_secret_value(),
+                    password=True,
+                    can_reveal_password=True,
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, SecretStr))
+            elif isinstance(val, Path):
+                ctrl = ft.TextField(
+                    label=label,
+                    value=str(val),
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, Path))
+            elif isinstance(val, int):
+                ctrl = ft.TextField(
+                    label=label,
+                    value=str(val),
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, int))
+            elif isinstance(val, float):
+                ctrl = ft.TextField(
+                    label=label,
+                    value=str(val),
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                self._settings_bindings.append((model, field_name, ctrl, float))
+            else:
+                ctrl = ft.TextField(
+                    label=label,
+                    value="" if val is None else str(val),
+                    border=input_border(p),
+                    bgcolor=p.surface_alt,
+                    filled=True,
+                )
+                target_type: type = type(val) if val is not None else str
+                self._settings_bindings.append((model, field_name, ctrl, target_type))
+
+            controls.append(ctrl)
+
+        if extra_footer:
+            controls.extend(extra_footer)
+
+        return glass_card(
+            p,
+            padding=20,
+            radius=16,
+            content=ft.Column(spacing=12, controls=controls),
+        )
+
     def _build_settings_view(self) -> ft.Control:
         p = self.p
         s = self.settings
+        self._settings_bindings = []
 
-        self.set_llm_url = ft.TextField(
-            label="LLM Base URL", value=s.llm.base_url, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_llm_model = ft.TextField(
-            label="Model Name", value=s.llm.model, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_llm_temp = ft.TextField(
-            label="Temperature", value=str(s.llm.temperature), border=input_border(p), filled=True, bgcolor=p.surface_alt, width=160
-        )
-        self.set_llm_max_tokens = ft.TextField(
-            label="Max Tokens (blank = auto)",
-            value="" if s.llm.max_tokens is None else str(s.llm.max_tokens),
-            border=input_border(p),
-            filled=True,
-            bgcolor=p.surface_alt,
-            expand=True,
-        )
         self.set_llm_token = ft.TextField(
             label="API Key (session)",
             value=s.llm_api_token.get_secret_value(),
@@ -1659,92 +1780,40 @@ class GermanCardsApp:
             bgcolor=p.surface_alt,
         )
 
-        self.set_anki_url = ft.TextField(
-            label="AnkiConnect URL", value=s.anki.url, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_anki_deck = ft.TextField(
-            label="Target Deck", value=s.anki.deck, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_anki_source_deck = ft.TextField(
-            label="Source Deck (for Migrate mode)", value=s.anki.source_deck, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_anki_model = ft.TextField(
-            label="Note Type", value=s.anki.note_type, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_anki_timeout = ft.TextField(
-            label="Timeout (s)", value=str(s.anki.timeout), border=input_border(p), filled=True, bgcolor=p.surface_alt, width=160
-        )
-
-        self.set_dwds_url = ft.TextField(
-            label="DWDS Base URL", value=s.dwds.base_url, border=input_border(p), filled=True, bgcolor=p.surface_alt
-        )
-        self.set_dwds_timeout = ft.TextField(
-            label="DWDS Timeout (s)", value=str(s.dwds.timeout), border=input_border(p), filled=True, bgcolor=p.surface_alt, width=160
-        )
-        self.set_dwds_max_ex = ft.TextField(
-            label="Max Examples / Sense", value=str(s.dwds.max_examples), border=input_border(p), filled=True, bgcolor=p.surface_alt, expand=True
-        )
-
-        self.set_cache_file = ft.TextField(
-            label="Cache JSONL File", value=str(s.cache.file), border=input_border(p), filled=True, bgcolor=p.surface_alt, expand=True
-        )
-
-        llm_card = glass_card(
-            p,
-            padding=20,
-            radius=16,
-            content=ft.Column(
-                spacing=12,
-                controls=[
-                    ft.Text("LLM Provider", size=16, weight=ft.FontWeight.W_700, color=p.text),
-                    self.set_llm_url,
-                    self.set_llm_model,
-                    ft.Row(spacing=12, controls=[self.set_llm_temp, self.set_llm_max_tokens]),
-                    self.set_llm_token,
-                ],
+        section_cards: list[ft.Control] = [
+            self._build_model_section_card(
+                f"Active Profile: {s.profile.capitalize()}",
+                s.profiles[s.profile],
             ),
-        )
-
-        anki_card = glass_card(
-            p,
-            padding=20,
-            radius=16,
-            content=ft.Column(
-                spacing=12,
-                controls=[
-                    ft.Text("AnkiConnect", size=16, weight=ft.FontWeight.W_700, color=p.text),
-                    self.set_anki_url,
-                    ft.Row(spacing=12, controls=[ft.Container(content=self.set_anki_deck, expand=True), ft.Container(content=self.set_anki_source_deck, expand=True)]),
-                    ft.Row(spacing=12, controls=[self.set_anki_model, self.set_anki_timeout]),
-                ],
+            self._build_model_section_card(
+                "LLM Provider",
+                s.llm,
+                extra_footer=[self.set_llm_token],
             ),
-        )
-
-        dwds_cache_card = glass_card(
-            p,
-            padding=20,
-            radius=16,
-            content=ft.Column(
-                spacing=12,
-                controls=[
-                    ft.Text("DWDS Scraper & Cache", size=16, weight=ft.FontWeight.W_700, color=p.text),
-                    self.set_dwds_url,
-                    ft.Row(spacing=12, controls=[self.set_dwds_timeout, self.set_dwds_max_ex]),
+            self._build_model_section_card(
+                "AnkiConnect",
+                s.anki,
+                skip_fields={"deck", "source_deck", "note_type"},
+            ),
+            self._build_model_section_card(
+                "Execution & Cache",
+                s.method,
+                extra_footer=[
                     ft.Row(
                         spacing=12,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            self.set_cache_file,
                             ft.OutlinedButton(
-                                content=f"Clear Cache ({self._current_cache_count()})",
+                                content=f"Clear Active Cache ({self._current_cache_count()})",
                                 icon=ft.Icons.DELETE_OUTLINE_ROUNDED,
                                 on_click=self._handle_clear_cache,
-                            ),
+                            )
                         ],
-                    ),
+                    )
                 ],
             ),
-        )
+            self._build_model_section_card("DWDS Scraper", s.dwds),
+            self._build_model_section_card("Cambridge Scraper", s.cambridge),
+        ]
 
         return ft.Column(
             expand=True,
@@ -1758,7 +1827,7 @@ class GermanCardsApp:
                             controls=[
                                 ft.Text("Settings", size=22, weight=ft.FontWeight.W_800, color=p.text),
                                 ft.Text(
-                                    "Configure LLM, DWDS scraper, AnkiConnect, and cache settings",
+                                    "Auto-generated from cards.toml & active profile configuration",
                                     size=13,
                                     color=p.text_muted,
                                 ),
@@ -1780,7 +1849,7 @@ class GermanCardsApp:
                 ft.ListView(
                     expand=True,
                     spacing=16,
-                    controls=[llm_card, anki_card, dwds_cache_card],
+                    controls=section_cards,
                 ),
             ],
         )
@@ -1818,7 +1887,8 @@ class GermanCardsApp:
         self.card_pos_filter = "all"
         self._load_initial_cache()
         self._load_template_buffers()
-        self._append_log("INFO", f"Switched profile to '{name}' (deck: {self.settings.anki.deck}, scraper: {self.settings.method.scraper.value})")
+        self.active_template_key = next(iter(self._template_paths().keys()), "schema_file")
+        self._append_log("INFO", f"Switched profile to '{name}' (deck: {self.settings.anki.deck}, engine: {self.settings.method.engine})")
         self._refresh_view()
         self.page.run_task(self._check_anki_connection, silent=True)
 
@@ -1845,10 +1915,13 @@ class GermanCardsApp:
         self._refresh_view()
         self._toast(f"Ready to migrate '{old_deck}' -> '{self.settings.anki.deck}'", kind="info")
 
-    def _on_method_select(self, e: ft.ControlEvent) -> None:
+    def _on_engine_select(self, e: ft.ControlEvent) -> None:
         if e.control.value:
-            self.settings.method.method = FetchMode(e.control.value)
+            self.settings.method.engine = str(e.control.value)
             self._refresh_view()
+
+    def _on_dry_run_toggle(self, e: ft.ControlEvent) -> None:
+        self.settings.anki.dry_run = bool(e.control.value)
 
     def _on_cache_toggle(self, e: ft.ControlEvent) -> None:
         self.settings.cache.enabled = bool(e.control.value)
@@ -1871,7 +1944,7 @@ class GermanCardsApp:
 
     async def _handle_open_words_file(self, e: ft.ControlEvent) -> None:
         files = await ft.FilePicker().pick_files(
-            dialog_title="Open German Word List",
+            dialog_title="Open Word List",
             allow_multiple=False,
             allowed_extensions=["txt", "md", "csv"],
         )
@@ -1896,7 +1969,7 @@ class GermanCardsApp:
             return
         save_path = await ft.FilePicker().save_file(
             dialog_title="Export Anki Package (.apkg)",
-            file_name="german_cards.apkg",
+            file_name=f"{self.settings.profile}_cards.apkg",
             allowed_extensions=["apkg"],
         )
         if not save_path:
@@ -2075,7 +2148,7 @@ class GermanCardsApp:
             fetcher = create_fetcher(self.settings, renderer=renderer)
 
             def on_progress(done: int, total: int, word: str, from_cache: bool, card: CardData) -> None:
-                tag = "cache" if from_cache else self.settings.method.method.value
+                tag = "cache" if from_cache else self.settings.method.engine
                 pct = done / max(total, 1)
 
                 def _ui_tick() -> None:
@@ -2127,7 +2200,7 @@ class GermanCardsApp:
                 self._append_log("SUCCESS", msg)
                 self._toast(msg, kind="success")
                 # Refresh deck note cache silently
-                if client is not None and mode != DeckMode.DRY_RUN:
+                if client is not None and not self.settings.anki.dry_run:
                     self.deck_notes = await asyncio.to_thread(
                         client.fetch_deck_notes, self.settings.anki.deck
                     )
@@ -2287,24 +2360,32 @@ class GermanCardsApp:
 
     def _handle_save_settings(self, e: ft.ControlEvent) -> None:
         try:
-            self.settings.llm.base_url = (self.set_llm_url.value or "").strip()
-            self.settings.llm.model = (self.set_llm_model.value or "").strip()
-            self.settings.llm.temperature = float(self.set_llm_temp.value or 0.7)
-            max_tok = (self.set_llm_max_tokens.value or "").strip()
-            self.settings.llm.max_tokens = int(max_tok) if max_tok else None
+            for model, field_name, ctrl, target_type in self._settings_bindings:
+                raw_val = ctrl.value
+                if target_type is bool:
+                    parsed: Any = bool(raw_val)
+                elif isinstance(target_type, type) and issubclass(target_type, Enum):
+                    parsed = target_type(raw_val)
+                elif target_type is SecretStr:
+                    parsed = SecretStr(str(raw_val or ""))
+                elif target_type is Path:
+                    parsed = Path(str(raw_val or "").strip())
+                elif target_type is int:
+                    text = str(raw_val or "").strip()
+                    parsed = int(text) if text else None
+                elif target_type is float:
+                    text = str(raw_val or "").strip()
+                    parsed = float(text) if text else 0.0
+                else:
+                    text = str(raw_val or "").strip()
+                    parsed = text if text else None
+                setattr(model, field_name, parsed)
+
             self.settings.llm_api_token = SecretStr(self.set_llm_token.value or "")
-
-            self.settings.anki.url = (self.set_anki_url.value or "").strip()
-            self.settings.anki.deck = (self.set_anki_deck.value or "").strip()
-            self.settings.anki.source_deck = (self.set_anki_source_deck.value or "").strip()
-            self.settings.anki.note_type = (self.set_anki_model.value or "").strip()
-            self.settings.anki.timeout = float(self.set_anki_timeout.value or 10.0)
-
-            self.settings.dwds.base_url = (self.set_dwds_url.value or "").strip()
-            self.settings.dwds.timeout = float(self.set_dwds_timeout.value or 10.0)
-            self.settings.dwds.max_examples = int(self.set_dwds_max_ex.value or 5)
-
-            self.settings.cache.file = Path((self.set_cache_file.value or ".cache/cards.jsonl").strip())
+            # Re-apply active profile so any edits made in the profile card take effect immediately
+            self.settings.apply_profile(self.settings.profile)
+            self.words_path = self.settings.words.file or Path("words.txt")
+            self._load_template_buffers()
 
             out = save_settings_to_toml(self.settings, "cards.toml")
             self._toast(f"Saved settings to {out}", kind="success")

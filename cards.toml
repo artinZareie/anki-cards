@@ -5,8 +5,9 @@ url = "http://localhost:8765"
 port = 8765
 username = ""
 password = ""
-# Modes: "append", "replace-deck", "replace-words", "migrate", "dry-run"
+# Modes: "append", "replace-deck", "replace-words", "migrate"
 deck_mode = "append"
+dry_run = false
 timeout = 10.0
 
 [llm]
@@ -29,11 +30,11 @@ max_examples = 4
 enabled = true
 
 [method]
-method = "scrape"
+engine = "dwds"
 workers = 4
 
 [profiles.german]
-scraper = "dwds"
+engine = "dwds"
 template_file = "prompts/german/system.md"
 scrape_template_file = "prompts/german/dwds.md"
 schema_file = "templates/german/schema.json"
@@ -50,7 +51,7 @@ note_type = "GermanCard"
 cache_file = ".cache/german_cards.jsonl"
 
 [profiles.english]
-scraper = "cambridge"
+engine = "cambridge"
 template_file = "prompts/english/system.md"
 scrape_template_file = "prompts/english/cambridge.md"
 schema_file = "templates/english/schema.json"

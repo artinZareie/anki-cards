@@ -17,22 +17,11 @@ class DeckMode(StrEnum):
     REPLACE_DECK = "replace-deck"
     REPLACE_WORDS = "replace-words"
     MIGRATE = "migrate"
-    DRY_RUN = "dry-run"
-
-
-class FetchMode(StrEnum):
-    LLM_FETCH = "llm"
-    DICTIONARY_FETCH = "scrape"
-
-
-class ScraperType(StrEnum):
-    DWDS = "dwds"
-    CAMBRIDGE = "cambridge"
 
 
 class PromptConfig(BaseModel):
     template_file: Path = Path("prompts/german/system.md")
-    dwds_template_file: Path = Path("prompts/german/dwds.md")
+    scrape_template_file: Path = Path("prompts/german/dwds.md")
 
 
 class TemplateOverride(BaseModel):
@@ -64,6 +53,7 @@ class AnkiConfig(BaseModel):
     deck: str = "German::Vocab"
     source_deck: str = ""
     deck_mode: DeckMode = DeckMode.APPEND
+    dry_run: bool = False
     note_type: str = "GermanCard"
     timeout: float = 10.0
 
@@ -94,13 +84,12 @@ class CacheConfig(BaseModel):
 
 
 class MethodConfig(BaseModel):
-    method: FetchMode = FetchMode.DICTIONARY_FETCH
-    scraper: ScraperType = ScraperType.DWDS
+    engine: str = "dwds"
     workers: int = Field(default=4, ge=1)
 
 
 class ProfileConfig(BaseModel):
-    scraper: ScraperType = ScraperType.DWDS
+    engine: str = "dwds"
     template_file: Path = Path("prompts/german/system.md")
     scrape_template_file: Path = Path("prompts/german/dwds.md")
     schema_file: Path = Path("templates/german/schema.json")
@@ -120,7 +109,7 @@ class ProfileConfig(BaseModel):
 def _default_profiles() -> dict[str, ProfileConfig]:
     return {
         "german": ProfileConfig(
-            scraper=ScraperType.DWDS,
+            engine="dwds",
             template_file=Path("prompts/german/system.md"),
             scrape_template_file=Path("prompts/german/dwds.md"),
             schema_file=Path("templates/german/schema.json"),
@@ -137,7 +126,7 @@ def _default_profiles() -> dict[str, ProfileConfig]:
             cache_file=Path(".cache/german_cards.jsonl"),
         ),
         "english": ProfileConfig(
-            scraper=ScraperType.CAMBRIDGE,
+            engine="cambridge",
             template_file=Path("prompts/english/system.md"),
             scrape_template_file=Path("prompts/english/cambridge.md"),
             schema_file=Path("templates/english/schema.json"),
@@ -194,9 +183,9 @@ class Settings(BaseSettings):
             raise ValueError(f"Unknown profile '{name}'. Available profiles: {available}")
         prof = self.profiles[key]
         self.profile = key
-        self.method.scraper = prof.scraper
+        self.method.engine = prof.engine
         self.prompt.template_file = prof.template_file
-        self.prompt.dwds_template_file = prof.scrape_template_file
+        self.prompt.scrape_template_file = prof.scrape_template_file
         self.style.schema_file = prof.schema_file
         self.style.css_file = prof.css_file
         self.style.front_file = prof.front_file
@@ -211,13 +200,12 @@ class Settings(BaseSettings):
         self.cache.file = prof.cache_file
 
     def sync_active_profile_from_current(self) -> None:
-        """Persist current active paths/deck back into self.profiles[self.profile]."""
         if self.profile not in self.profiles:
             return
         prof = self.profiles[self.profile]
-        prof.scraper = self.method.scraper
+        prof.engine = self.method.engine
         prof.template_file = self.prompt.template_file
-        prof.scrape_template_file = self.prompt.dwds_template_file
+        prof.scrape_template_file = self.prompt.scrape_template_file
         prof.schema_file = self.style.schema_file
         prof.css_file = self.style.css_file
         prof.front_file = self.style.front_file
@@ -231,6 +219,17 @@ class Settings(BaseSettings):
         prof.source_deck = self.anki.source_deck
         prof.note_type = self.anki.note_type
         prof.cache_file = self.cache.file
+
+    def active_template_files(self) -> dict[str, Path]:
+        """Return all editable template/prompt/schema files for the active profile."""
+        return {
+            "schema_file": self.style.schema_file,
+            "scrape_template_file": self.prompt.scrape_template_file,
+            "template_file": self.prompt.template_file,
+            "front_file": self.style.front_file,
+            "back_file": self.style.back_file,
+            "css_file": self.style.css_file,
+        }
 
     @classmethod
     def settings_customise_sources(
@@ -251,7 +250,6 @@ class Settings(BaseSettings):
 
 def load_settings(*, profile: str | None = None, **overrides) -> Settings:
     settings = Settings(**overrides)
-    # Ensure built-in profiles exist even if user's cards.toml only defines one
     defaults = _default_profiles()
     for name, prof in defaults.items():
         settings.profiles.setdefault(name, prof)
@@ -276,8 +274,9 @@ def save_settings_to_toml(settings: Settings, path: str | Path = "cards.toml") -
         f"port = {settings.anki.port}",
         f"username = {_toml_str(settings.anki.username)}",
         f"password = {_toml_str(settings.anki.password.get_secret_value())}",
-        '# Modes: "append", "replace-deck", "replace-words", "migrate", "dry-run"',
+        '# Modes: "append", "replace-deck", "replace-words", "migrate"',
         f"deck_mode = {_toml_str(settings.anki.deck_mode.value)}",
+        f"dry_run = {'true' if settings.anki.dry_run else 'false'}",
         f"timeout = {settings.anki.timeout}",
         "",
         "[llm]",
@@ -304,7 +303,7 @@ def save_settings_to_toml(settings: Settings, path: str | Path = "cards.toml") -
         f"enabled = {'true' if settings.cache.enabled else 'false'}",
         "",
         "[method]",
-        f"method = {_toml_str(settings.method.method.value)}",
+        f"engine = {_toml_str(settings.method.engine)}",
         f"workers = {settings.method.workers}",
     ])
 
@@ -312,7 +311,7 @@ def save_settings_to_toml(settings: Settings, path: str | Path = "cards.toml") -
         lines.extend([
             "",
             f"[profiles.{name}]",
-            f"scraper = {_toml_str(prof.scraper.value)}",
+            f"engine = {_toml_str(prof.engine)}",
             f"template_file = {_toml_str(prof.template_file)}",
             f"scrape_template_file = {_toml_str(prof.scrape_template_file)}",
             f"schema_file = {_toml_str(prof.schema_file)}",

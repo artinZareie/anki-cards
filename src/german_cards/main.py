@@ -14,7 +14,7 @@ from german_cards.anki_connect import (
 from german_cards.apkg import generate_apkg
 from german_cards.cache import JsonlCache
 from german_cards.config import DeckMode, load_settings
-from german_cards.fetcher import create_fetcher
+from german_cards.fetcher import create_fetcher, list_fetchers
 from german_cards.llm_filter import filter_words_with_llm
 from german_cards.models import load_card_schema
 from german_cards.reader import read_word_list
@@ -82,7 +82,9 @@ def main() -> None:
     parser.add_argument("-c", "--css", default=None, help="Card CSS file")
     parser.add_argument("-f", "--front", default=None, help="Front HTML template")
     parser.add_argument("-b", "--back", default=None, help="Back HTML template")
+    parser.add_argument("-e", "--engine", default=None, help="Fetch engine id (e.g. dwds, cambridge, llm)")
     parser.add_argument("-w", "--workers", type=int, default=None, help="Parallel workers")
+    parser.add_argument("--dry-run", action="store_true", help="Run full pipeline without modifying Anki")
     parser.add_argument("--cache-file", default=None, help="Cache JSONL file path")
     parser.add_argument("--no-cache", action="store_true", help="Disable cache lookup/write")
     parser.add_argument(
@@ -160,8 +162,12 @@ def main() -> None:
         settings.anki.source_deck = args.source_deck
     if args.deck_mode is not None:
         settings.anki.deck_mode = DeckMode(args.deck_mode)
+    if args.engine is not None:
+        settings.method.engine = args.engine
     if args.workers is not None:
         settings.method.workers = args.workers
+    if args.dry_run:
+        settings.anki.dry_run = True
     if args.cache_file is not None:
         settings.cache.file = Path(args.cache_file)
     if args.no_cache:
@@ -195,14 +201,14 @@ def main() -> None:
     )
 
     logger.info(
-        "Loaded settings: profile=%s method=%s scraper=%s model=%s workers=%d deck=%s mode=%s",
+        "Loaded settings: profile=%s engine=%s model=%s workers=%d deck=%s mode=%s dry_run=%s",
         settings.profile,
-        settings.method.method,
-        settings.method.scraper,
+        settings.method.engine,
         settings.llm.model,
         settings.method.workers,
         settings.anki.deck,
         mode.value,
+        settings.anki.dry_run,
     )
 
     client: AnkiConnectClient | None = None

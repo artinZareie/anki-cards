@@ -256,8 +256,13 @@ def push_to_anki(
     mode = settings.anki.deck_mode
     key_field = settings.style.key_field
 
-    if mode == DeckMode.DRY_RUN:
-        logger.info("Dry run: would sync %d cards to '%s'", len(cards), deck_name)
+    if settings.anki.dry_run:
+        logger.info(
+            "Dry run (%s): would sync %d cards to '%s' (Anki untouched)",
+            mode.value,
+            len(cards),
+            deck_name,
+        )
         return {"added": 0, "updated": 0, "skipped": len(cards)}
 
     client = client or AnkiConnectClient(settings)

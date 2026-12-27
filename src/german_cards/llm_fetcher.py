@@ -117,7 +117,7 @@ class DWDSLLMWordFetcher(LLMWordFetcher):
         super().__init__(
             settings,
             renderer=renderer,
-            prompt_path=settings.prompt.dwds_template_file,
+            prompt_path=settings.prompt.scrape_template_file,
         )
         self._dwds_base_url = settings.dwds.base_url
         self._dwds_timeout = settings.dwds.timeout
@@ -142,7 +142,7 @@ class CambridgeLLMWordFetcher(LLMWordFetcher):
         super().__init__(
             settings,
             renderer=renderer,
-            prompt_path=settings.prompt.dwds_template_file,
+            prompt_path=settings.prompt.scrape_template_file,
         )
         self._cambridge_base_url = settings.cambridge.base_url
         self._cambridge_pron_url = settings.cambridge.pronunciation_url
