@@ -33,9 +33,13 @@ class TemplateOverride(BaseModel):
 
 
 class StyleConfig(BaseModel):
+    schema_file: Path = Path("templates/schema.json")
     css_file: Path = Path("templates/card.css")
     front_file: Path = Path("templates/front.html")
     back_file: Path = Path("templates/back.html")
+    key_field: str = "word"
+    tag_field: str | None = "part_of_speech"
+    tag_prefix: str = "pos"
     pos_overrides: dict[str, TemplateOverride] = Field(default_factory=dict)
     word_overrides: dict[str, TemplateOverride] = Field(default_factory=dict)
 
@@ -139,9 +143,16 @@ def save_settings_to_toml(settings: Settings, path: str | Path = "cards.toml") -
         f"dwds_template_file = {_toml_str(settings.prompt.dwds_template_file)}",
         "",
         "[style]",
+        f"schema_file = {_toml_str(settings.style.schema_file)}",
         f"css_file = {_toml_str(settings.style.css_file)}",
         f"front_file = {_toml_str(settings.style.front_file)}",
         f"back_file = {_toml_str(settings.style.back_file)}",
+        f"key_field = {_toml_str(settings.style.key_field)}",
+    ]
+    if settings.style.tag_field:
+        lines.append(f"tag_field = {_toml_str(settings.style.tag_field)}")
+    lines.extend([
+        f"tag_prefix = {_toml_str(settings.style.tag_prefix)}",
         "",
         "[words]",
         f"file = {_toml_str(settings.words.file or Path('words.txt'))}",
@@ -161,7 +172,7 @@ def save_settings_to_toml(settings: Settings, path: str | Path = "cards.toml") -
         f"base_url = {_toml_str(settings.llm.base_url)}",
         f"model = {_toml_str(settings.llm.model)}",
         f"temperature = {settings.llm.temperature}",
-    ]
+    ])
     if settings.llm.max_tokens is not None:
         lines.append(f"max_tokens = {settings.llm.max_tokens}")
     lines.extend([

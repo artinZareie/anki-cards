@@ -37,7 +37,7 @@ from german_cards.gui.theme import (
     pos_colors,
     stat_tile,
 )
-from german_cards.models import CardData
+from german_cards.models import CardData, load_card_schema
 from german_cards.renderer import TemplateRenderer
 
 
@@ -48,7 +48,6 @@ MODE_DESCRIPTIONS: dict[DeckMode, str] = {
     DeckMode.DRY_RUN: "Generate & preview without modifying your Anki deck.",
 }
 
-POS_FILTERS = ("all", "noun", "verb", "adjective", "adverb", "preposition", "phrase")
 
 
 class _GuiLogHandler(logging.Handler):
@@ -116,7 +115,8 @@ class GermanCardsApp:
         self.anki_search_query: str = ""
 
         # Templates Editor state
-        self.active_template_key: str = "dwds"
+        self.active_template_key: str = "schema"
+        self.force_refresh: bool = False
         self.template_buffers: dict[str, str] = {}
 
         # Execution / Progress state
@@ -174,12 +174,13 @@ class GermanCardsApp:
             try:
                 cache = JsonlCache(self.settings.cache.file)
                 self.cards = cache.all_cards()
-                self.card_source_words = [c.word for c in self.cards]
+                self.card_source_words = [c.key(self.settings.style.key_field) for c in self.cards]
             except Exception as exc:
                 self._append_log("WARN", f"Cache preload skipped: {exc}")
 
     def _template_paths(self) -> dict[str, tuple[str, Path]]:
         return {
+            "schema": ("templates/schema.json", self.settings.style.schema_file),
             "dwds": ("prompts/dwds.md", self.settings.prompt.dwds_template_file),
             "system": ("prompts/system.md", self.settings.prompt.template_file),
             "front": ("templates/front.html", self.settings.style.front_file),
@@ -778,10 +779,17 @@ class GermanCardsApp:
         )
 
         cache_switch = ft.Switch(
-            label="Use JSONL Cache",
+            label="Use Cache",
             value=self.settings.cache.enabled,
             active_color=p.accent,
             on_change=self._on_cache_toggle,
+        )
+
+        refresh_switch = ft.Switch(
+            label="Force Refresh",
+            value=self.force_refresh,
+            active_color=p.warning,
+            on_change=self._on_refresh_toggle,
         )
 
         self.progress_bar = ft.ProgressBar(
@@ -838,7 +846,7 @@ class GermanCardsApp:
                     ft.Row(
                         spacing=12,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[method_dd, cache_switch],
+                        controls=[method_dd, cache_switch, refresh_switch],
                     ),
                     ft.Row(
                         spacing=12,
@@ -960,19 +968,27 @@ class GermanCardsApp:
     # ------------------------------------------------------------------
     # VIEW 1: CARD INSPECTOR
     # ------------------------------------------------------------------
+    def _available_category_filters(self) -> list[str]:
+        tag_field = self.settings.style.tag_field
+        cats: list[str] = ["all"]
+        seen: set[str] = {"all"}
+        for card in self.cards:
+            val = card.tag_value(tag_field)
+            if val and val not in seen:
+                seen.add(val)
+                cats.append(val)
+        return cats
+
     def _filtered_cards(self) -> list[tuple[int, CardData]]:
         q = self.card_search_query.strip().lower()
+        tag_field = self.settings.style.tag_field
         out: list[tuple[int, CardData]] = []
         for idx, card in enumerate(self.cards):
-            if self.card_pos_filter != "all" and card.part_of_speech != self.card_pos_filter:
+            tag_val = card.tag_value(tag_field) or ""
+            if self.card_pos_filter != "all" and tag_val != self.card_pos_filter:
                 continue
-            if q:
-                haystack = " ".join(
-                    [card.word, card.part_of_speech]
-                    + [m.meaning for m in card.meanings]
-                ).lower()
-                if q not in haystack:
-                    continue
+            if q and q not in card.searchable_text():
+                continue
             out.append((idx, card))
         return out
 
@@ -982,7 +998,7 @@ class GermanCardsApp:
 
         # Filter chips
         chips: list[ft.Control] = []
-        for pos in POS_FILTERS:
+        for pos in self._available_category_filters():
             active = self.card_pos_filter == pos
             chips.append(
                 ft.Container(
@@ -1004,10 +1020,40 @@ class GermanCardsApp:
 
         # Left master list
         list_items: list[ft.Control] = []
+        key_field = self.settings.style.key_field
+        tag_field = self.settings.style.tag_field
+        exclude_summary = {key_field} | ({tag_field} if tag_field else set())
         for orig_idx, card in filtered:
             selected = orig_idx == self.selected_card_idx
-            fg, bg = pos_colors(card.part_of_speech, p)
-            subtitle = card.meanings[0].meaning if card.meanings else ""
+            tag_val = card.tag_value(tag_field)
+            fg, bg = pos_colors((tag_val or "").lower(), p)
+            title = card.key(key_field) or "(untitled)"
+            subtitle = card.summary_text(exclude=exclude_summary)
+            row_controls: list[ft.Control] = [
+                ft.Column(
+                    spacing=2,
+                    expand=True,
+                    controls=[
+                        ft.Text(
+                            title,
+                            size=15,
+                            weight=ft.FontWeight.W_700,
+                            color=p.text,
+                            no_wrap=True,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                        ft.Text(
+                            subtitle,
+                            size=12,
+                            color=p.text_muted,
+                            no_wrap=True,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                    ],
+                )
+            ]
+            if tag_val:
+                row_controls.append(pill_badge(tag_val[:6].upper(), fg=fg, bg=bg, size=10))
             list_items.append(
                 ft.Container(
                     padding=ft.Padding.symmetric(horizontal=14, vertical=10),
@@ -1022,30 +1068,7 @@ class GermanCardsApp:
                     content=ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[
-                            ft.Column(
-                                spacing=2,
-                                expand=True,
-                                controls=[
-                                    ft.Text(
-                                        f"{card.article + ' ' if card.article else ''}{card.word}",
-                                        size=15,
-                                        weight=ft.FontWeight.W_700,
-                                        color=p.text,
-                                        no_wrap=True,
-                                        overflow=ft.TextOverflow.ELLIPSIS,
-                                    ),
-                                    ft.Text(
-                                        f"{subtitle}  ({len(card.meanings)} senses)",
-                                        size=12,
-                                        color=p.text_muted,
-                                        no_wrap=True,
-                                        overflow=ft.TextOverflow.ELLIPSIS,
-                                    ),
-                                ],
-                            ),
-                            pill_badge(card.part_of_speech[:4].upper(), fg=fg, bg=bg, size=10),
-                        ],
+                        controls=row_controls,
                     ),
                 )
             )
@@ -1061,7 +1084,7 @@ class GermanCardsApp:
                 controls=[
                     ft.TextField(
                         value=self.card_search_query,
-                        hint_text="Search word or meaning...",
+                        hint_text="Search any card field...",
                         prefix_icon=ft.Icons.SEARCH_ROUNDED,
                         bgcolor=p.surface_alt,
                         filled=True,
@@ -1134,9 +1157,9 @@ class GermanCardsApp:
                 renderer = TemplateRenderer(self.settings)
                 card_face = build_raw_html_face(selected_card, renderer, p)
             elif self.card_show_back:
-                card_face = build_back_face(selected_card, p)
+                card_face = build_back_face(selected_card, self.settings, p)
             else:
-                card_face = build_front_face(selected_card, p)
+                card_face = build_front_face(selected_card, self.settings, p)
 
             toolbar = ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1207,7 +1230,7 @@ class GermanCardsApp:
                                     color=p.text,
                                 ),
                                 ft.Text(
-                                    "Interactive preview of your meanings, nested examples, and rendered Anki HTML",
+                                    "Schema-driven interactive preview and rendered Anki HTML",
                                     size=13,
                                     color=p.text_muted,
                                 ),
@@ -1244,8 +1267,9 @@ class GermanCardsApp:
 
         note_rows: list[ft.Control] = []
         for note in filtered_notes[:300]:
-            pos_tag = next((t for t in note.tags if t.startswith("pos::")), "")
-            pos_val = pos_tag.replace("pos::", "") if pos_tag else "card"
+            prefix_sep = f"{self.settings.style.tag_prefix}::" if self.settings.style.tag_prefix else ""
+            cat_tag = next((t for t in note.tags if prefix_sep and t.startswith(prefix_sep)), note.tags[0] if note.tags else "")
+            pos_val = cat_tag[len(prefix_sep):] if (prefix_sep and cat_tag.startswith(prefix_sep)) else (cat_tag or "card")
             fg, bg = pos_colors(pos_val, p)
             note_rows.append(
                 ft.Container(
@@ -1340,6 +1364,12 @@ class GermanCardsApp:
                                         on_click=lambda e: self.page.run_task(
                                             self._check_anki_connection, silent=False
                                         ),
+                                    ),
+                                    ft.OutlinedButton(
+                                        content="Re-render (0 LLM)",
+                                        icon=ft.Icons.BOLT_ROUNDED,
+                                        disabled=self.is_running,
+                                        on_click=lambda e: self.page.run_task(self._rerender_deck_action),
                                     ),
                                     ft.OutlinedButton(
                                         content="Import Words to Editor",
@@ -1698,6 +1728,9 @@ class GermanCardsApp:
     def _on_cache_toggle(self, e: ft.ControlEvent) -> None:
         self.settings.cache.enabled = bool(e.control.value)
 
+    def _on_refresh_toggle(self, e: ft.ControlEvent) -> None:
+        self.force_refresh = bool(e.control.value)
+
     def _clear_logs(self, e: ft.ControlEvent) -> None:
         self.logs.clear()
         self._refresh_view()
@@ -1848,8 +1881,9 @@ class GermanCardsApp:
                         self._toast("All words already exist in your Anki deck!", kind="info")
                         return
 
+            schema = load_card_schema(self.settings.style.schema_file)
             cache = (
-                JsonlCache(self.settings.cache.file)
+                JsonlCache(self.settings.cache.file, schema=schema)
                 if self.settings.cache.enabled
                 else None
             )
@@ -1876,6 +1910,7 @@ class GermanCardsApp:
                 words,
                 self.settings.method.workers,
                 cache,
+                ignore_cache_reads=self.force_refresh,
                 on_progress=on_progress,
                 cancel_event=self.cancel_event,
             )
@@ -1957,7 +1992,7 @@ class GermanCardsApp:
         word = (
             self.card_source_words[idx]
             if idx < len(self.card_source_words)
-            else self.cards[idx].word
+            else self.cards[idx].key(self.settings.style.key_field)
         )
         self._toast(f"Regenerating '{word}'...", kind="info")
         self._refresh_view()
@@ -1970,7 +2005,7 @@ class GermanCardsApp:
                 cache = JsonlCache(self.settings.cache.file)
                 cache.set(word, new_card)
             self._append_log("SUCCESS", f"Regenerated card for '{word}'")
-            self._toast(f"Regenerated '{new_card.word}'!", kind="success")
+            self._toast(f"Regenerated '{new_card.key(self.settings.style.key_field)}'!", kind="success")
         except Exception as exc:
             self._append_log("ERROR", f"Regenerate '{word}' failed: {exc}")
             self._toast(f"Failed: {exc}", kind="error")
@@ -2000,6 +2035,39 @@ class GermanCardsApp:
         self.active_nav = 0
         self._refresh_view()
         await self._run_pipeline(sync_anki=True)
+
+    async def _rerender_deck_action(self) -> None:
+        if self.is_running:
+            return
+        self.is_running = True
+        self._refresh_view()
+        try:
+            cache = JsonlCache(self.settings.cache.file)
+            cached_cards = cache.all_cards()
+            if not cached_cards:
+                self._toast("No cached cards found to re-render.", kind="warning")
+                return
+            renderer = TemplateRenderer(self.settings)
+            prev_mode = self.settings.anki.deck_mode
+            self.settings.anki.deck_mode = DeckMode.REPLACE_DECK
+            try:
+                summary = await asyncio.to_thread(
+                    push_to_anki,
+                    cached_cards,
+                    self.settings,
+                    renderer,
+                )
+            finally:
+                self.settings.anki.deck_mode = prev_mode
+            msg = f"Re-rendered in-place (0 LLM): {summary['updated']} updated, {summary['skipped']} skipped"
+            self._append_log("SUCCESS", msg)
+            self._toast(msg, kind="success")
+        except Exception as exc:
+            self._append_log("ERROR", f"Re-render failed: {exc}")
+            self._toast(f"Re-render failed: {exc}", kind="error")
+        finally:
+            self.is_running = False
+            self._refresh_view()
 
     # Templates handlers
     def _select_template_tab(self, key: str) -> None:

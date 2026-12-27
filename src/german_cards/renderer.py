@@ -13,13 +13,15 @@ class TemplateRenderer:
             trim_blocks=True,
             lstrip_blocks=True,
         )
+        self._key_field = settings.style.key_field
+        self._tag_field = settings.style.tag_field
         self.css = settings.style.css_file.read_text(encoding="utf-8")
         self.front_source = settings.style.front_file.read_text(encoding="utf-8")
         self.back_source = settings.style.back_file.read_text(encoding="utf-8")
         self._default_front = self._env.from_string(self.front_source)
         self._default_back = self._env.from_string(self.back_source)
-        self._pos_templates = self._load_overrides(settings.style.pos_overrides)
-        self._word_templates = {
+        self._category_templates = self._load_overrides(settings.style.pos_overrides)
+        self._item_templates = {
             key.strip().lower(): pair
             for key, pair in self._load_overrides(settings.style.word_overrides).items()
         }
@@ -40,14 +42,16 @@ class TemplateRenderer:
 
     def _resolve(self, card: CardData) -> tuple[Template, Template]:
         front, back = self._default_front, self._default_back
-        pos_pair = self._pos_templates.get(card.part_of_speech)
-        if pos_pair:
-            front = pos_pair[0] or front
-            back = pos_pair[1] or back
-        word_pair = self._word_templates.get(card.word.strip().lower())
-        if word_pair:
-            front = word_pair[0] or front
-            back = word_pair[1] or back
+        tag_val = card.tag_value(self._tag_field)
+        if tag_val:
+            cat_pair = self._category_templates.get(tag_val)
+            if cat_pair:
+                front = cat_pair[0] or front
+                back = cat_pair[1] or back
+        item_pair = self._item_templates.get(card.key(self._key_field).lower())
+        if item_pair:
+            front = item_pair[0] or front
+            back = item_pair[1] or back
         return front, back
 
     def render_front(self, card: CardData) -> str:

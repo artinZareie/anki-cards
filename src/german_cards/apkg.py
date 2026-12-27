@@ -42,16 +42,22 @@ def generate_apkg(
     deck_name = settings.anki.deck
     model = build_model(settings.anki.note_type, renderer.css)
     deck = genanki.Deck(_stable_id(f"deck:{deck_name}"), deck_name)
+    key_field = settings.style.key_field
+    tag_field = settings.style.tag_field
+    tag_prefix = settings.style.tag_prefix
 
     for card in cards:
+        card_key = card.key(key_field).lower()
+        tag_val = card.tag_value(tag_field)
+        tags = [f"{tag_prefix}::{tag_val}"] if (tag_val and tag_prefix) else ([tag_val] if tag_val else [])
         note = genanki.Note(
             model=model,
             fields=[
                 renderer.render_front(card),
                 renderer.render_back(card),
             ],
-            guid=genanki.guid_for(deck_name, card.part_of_speech, card.word.strip().lower()),
-            tags=[f"pos::{card.part_of_speech}"],
+            guid=genanki.guid_for(deck_name, tag_val or "", card_key),
+            tags=tags,
         )
         deck.add_note(note)
 

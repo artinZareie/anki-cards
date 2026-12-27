@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import threading
 from abc import ABC, abstractmethod
@@ -25,6 +27,7 @@ class WordFetcher(ABC):
         workers: int = 1,
         cache: JsonlCache | None = None,
         *,
+        ignore_cache_reads: bool = False,
         on_progress: ProgressCallback | None = None,
         cancel_event: threading.Event | None = None,
     ) -> list[CardData]:
@@ -36,7 +39,11 @@ class WordFetcher(ABC):
         for idx, word in enumerate(words):
             if cancel_event is not None and cancel_event.is_set():
                 break
-            cached = cache.get(word) if cache is not None else None
+            cached = (
+                cache.get(word)
+                if (cache is not None and not ignore_cache_reads)
+                else None
+            )
             if cached is not None:
                 results[idx] = cached
                 done += 1

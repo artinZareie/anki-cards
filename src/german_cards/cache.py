@@ -1,18 +1,25 @@
+from __future__ import annotations
+
 import json
 import logging
 import threading
 from pathlib import Path
+from typing import Any
 
-from pydantic import ValidationError
-
-from german_cards.models import CardData
+from german_cards.models import CardData, SchemaValidationError
 
 logger = logging.getLogger(__name__)
 
 
 class JsonlCache:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        schema: dict[str, Any] | None = None,
+    ) -> None:
         self._path = Path(path)
+        self._schema = schema
         self._lock = threading.Lock()
         self._entries: dict[str, CardData] = {}
         self._load()
@@ -29,9 +36,9 @@ class JsonlCache:
                 continue
             try:
                 record = json.loads(line)
-                card = CardData.model_validate(record["card"])
+                card = CardData.from_dict(record["card"], schema=self._schema)
                 self._entries[self._normalize(record["key"])] = card
-            except (json.JSONDecodeError, KeyError, ValidationError):
+            except (json.JSONDecodeError, KeyError, SchemaValidationError):
                 skipped += 1
         if skipped:
             logger.warning(
@@ -47,7 +54,7 @@ class JsonlCache:
     def set(self, key: str, card: CardData) -> None:
         norm = self._normalize(key)
         payload = json.dumps(
-            {"key": norm, "card": card.model_dump(mode="json")},
+            {"key": norm, "card": card.to_dict()},
             ensure_ascii=False,
         )
         with self._lock:

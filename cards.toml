@@ -3,9 +3,13 @@ template_file = "prompts/system.md"
 dwds_template_file = "prompts/dwds.md"
 
 [style]
+schema_file = "templates/schema.json"
 css_file = "templates/card.css"
 front_file = "templates/front.html"
 back_file = "templates/back.html"
+key_field = "word"
+tag_field = "part_of_speech"
+tag_prefix = "pos"
 
 [words]
 file = "words.txt"

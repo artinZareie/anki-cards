@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 import re
@@ -51,6 +53,14 @@ def word_match_keys(word: str) -> set[str]:
     if len(parts) == 2 and parts[0] in {"der", "die", "das"}:
         keys.add(parts[1])
     return keys
+
+
+def _card_tag(card: CardData, settings: Settings) -> str | None:
+    tag_val = card.tag_value(settings.style.tag_field)
+    if not tag_val:
+        return None
+    prefix = settings.style.tag_prefix.strip()
+    return f"{prefix}::{tag_val}" if prefix else tag_val
 
 
 class AnkiConnectClient:
@@ -142,17 +152,25 @@ class AnkiConnectClient:
     def update_note_fields(self, note_id: int, fields: dict[str, str]) -> None:
         self.invoke("updateNoteFields", note={"id": note_id, "fields": fields})
 
-    def sync_pos_tag(self, note: AnkiNote, part_of_speech: str) -> None:
-        target_tag = f"pos::{part_of_speech}"
-        old_pos_tags = [
-            tag for tag in note.tags if tag.startswith("pos::") and tag != target_tag
-        ]
-        if old_pos_tags:
-            self.invoke(
-                "removeTags",
-                notes=[note.note_id],
-                tags=" ".join(old_pos_tags),
-            )
+    def sync_category_tag(
+        self,
+        note: AnkiNote,
+        target_tag: str | None,
+        tag_prefix: str = "",
+    ) -> None:
+        if not target_tag:
+            return
+        if tag_prefix:
+            prefix_sep = f"{tag_prefix}::"
+            old_tags = [
+                tag for tag in note.tags if tag.startswith(prefix_sep) and tag != target_tag
+            ]
+            if old_tags:
+                self.invoke(
+                    "removeTags",
+                    notes=[note.note_id],
+                    tags=" ".join(old_tags),
+                )
         if target_tag not in note.tags:
             self.invoke("addTags", notes=[note.note_id], tags=target_tag)
 
@@ -173,7 +191,9 @@ def _build_note_payload(
     deck_name: str,
     model_name: str,
     renderer: TemplateRenderer,
+    settings: Settings,
 ) -> dict[str, Any]:
+    tag = _card_tag(card, settings)
     return {
         "deckName": deck_name,
         "modelName": model_name,
@@ -185,7 +205,7 @@ def _build_note_payload(
             "allowDuplicate": False,
             "duplicateScope": "deck",
         },
-        "tags": [f"pos::{card.part_of_speech}"],
+        "tags": [tag] if tag else [],
     }
 
 
@@ -202,6 +222,7 @@ def _update_note_in_place(
     note: AnkiNote,
     card: CardData,
     renderer: TemplateRenderer,
+    settings: Settings,
 ) -> None:
     updated_fields: dict[str, str] = {
         note.front_field: renderer.render_front(card),
@@ -209,7 +230,11 @@ def _update_note_in_place(
     if note.back_field is not None:
         updated_fields[note.back_field] = renderer.render_back(card)
     client.update_note_fields(note.note_id, updated_fields)
-    client.sync_pos_tag(note, card.part_of_speech)
+    client.sync_category_tag(
+        note,
+        _card_tag(card, settings),
+        tag_prefix=settings.style.tag_prefix.strip(),
+    )
 
 
 def push_to_anki(
@@ -224,6 +249,7 @@ def push_to_anki(
     deck_name = settings.anki.deck
     model_name = settings.anki.note_type
     mode = settings.anki.deck_mode
+    key_field = settings.style.key_field
 
     if mode == DeckMode.DRY_RUN:
         logger.info("Dry run: would sync %d cards to '%s'", len(cards), deck_name)
@@ -242,14 +268,14 @@ def push_to_anki(
         new_payloads: list[dict[str, Any]] = []
         skipped = 0
         for idx, card in enumerate(cards):
-            keys = word_match_keys(card.word)
+            keys = word_match_keys(card.key(key_field))
             if source_words and idx < len(source_words):
                 keys |= word_match_keys(source_words[idx])
             if any(k in existing_index for k in keys):
                 skipped += 1
                 continue
             new_payloads.append(
-                _build_note_payload(card, deck_name, model_name, renderer)
+                _build_note_payload(card, deck_name, model_name, renderer, settings)
             )
         results = client.add_notes(new_payloads)
         added = sum(1 for r in results if r is not None)
@@ -265,7 +291,7 @@ def push_to_anki(
     if mode == DeckMode.REPLACE_DECK:
         card_by_key: dict[str, CardData] = {}
         for idx, card in enumerate(cards):
-            for k in word_match_keys(card.word):
+            for k in word_match_keys(card.key(key_field)):
                 card_by_key[k] = card
             if source_words and idx < len(source_words):
                 for k in word_match_keys(source_words[idx]):
@@ -287,7 +313,7 @@ def push_to_anki(
                 )
                 skipped += 1
                 continue
-            _update_note_in_place(client, note, matched_card, renderer)
+            _update_note_in_place(client, note, matched_card, renderer, settings)
             updated += 1
 
         logger.info(
@@ -304,7 +330,7 @@ def push_to_anki(
         new_payloads: list[dict[str, Any]] = []
 
         for idx, card in enumerate(cards):
-            keys = word_match_keys(card.word)
+            keys = word_match_keys(card.key(key_field))
             if source_words and idx < len(source_words):
                 keys |= word_match_keys(source_words[idx])
 
@@ -319,12 +345,12 @@ def push_to_anki(
             if matched_notes:
                 for note in matched_notes:
                     if note.note_id not in updated_ids:
-                        _update_note_in_place(client, note, card, renderer)
+                        _update_note_in_place(client, note, card, renderer, settings)
                         updated_ids.add(note.note_id)
                         updated += 1
             else:
                 new_payloads.append(
-                    _build_note_payload(card, deck_name, model_name, renderer)
+                    _build_note_payload(card, deck_name, model_name, renderer, settings)
                 )
 
         results = client.add_notes(new_payloads)

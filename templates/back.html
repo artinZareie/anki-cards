@@ -40,7 +40,10 @@
   <ol class="meanings">
   {% for item in card.meanings %}
     <li class="meaning-item">
-      <div class="meaning-text">{{ item.meaning }}</div>
+      <div class="meaning-text">
+        {{ item.meaning }}
+        {% if item.government %}<span class="meaning-gov">{{ item.government }}</span>{% endif %}
+      </div>
       {% if item.examples %}
       <ul class="meaning-examples">
         {% for ex in item.examples %}

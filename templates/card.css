@@ -26,6 +26,17 @@
 .meaning-item { margin-bottom: 14px; }
 .meaning-item:last-child { margin-bottom: 0; }
 .meaning-text { font-weight: 700; color: #111827; font-size: 18px; }
+.meaning-gov {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #4f46e5;
+    background: #eef2ff;
+    border-radius: 999px;
+    vertical-align: middle;
+}
 .meaning-examples { list-style-type: none; margin: 6px 0 0 0; padding: 0; }
 .example {
     margin-top: 5px;
@@ -58,6 +69,10 @@
     background: #272730;
 }
 .nightMode .meaning-text { color: #f8fafc; }
+.nightMode .meaning-gov {
+    color: #a5b4fc;
+    background: #2e2c54;
+}
 .nightMode .example {
     color: #e2e8f0;
     border-left-color: #818cf8;

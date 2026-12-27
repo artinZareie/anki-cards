@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import logging
 from pathlib import Path
@@ -13,6 +15,7 @@ from german_cards.apkg import generate_apkg
 from german_cards.cache import JsonlCache
 from german_cards.config import DeckMode, load_settings
 from german_cards.fetcher import create_fetcher
+from german_cards.models import load_card_schema
 from german_cards.reader import read_word_list
 from german_cards.renderer import TemplateRenderer
 
@@ -45,6 +48,17 @@ def _extract_unique_deck_words(notes: list[AnkiNote]) -> list[str]:
     return words
 
 
+def _note_matches_tag(note: AnkiNote, allowed_tags: set[str], tag_prefix: str) -> bool:
+    prefix_sep = f"{tag_prefix}::" if tag_prefix else ""
+    for tag in note.tags:
+        low = tag.lower()
+        if low in allowed_tags:
+            return True
+        if prefix_sep and low.startswith(prefix_sep.lower()) and low[len(prefix_sep):] in allowed_tags:
+            return True
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Generate and sync German Anki flashcards"
@@ -53,12 +67,30 @@ def main() -> None:
     parser.add_argument("-o", "--output", default=None, help="Output .apkg file path")
     parser.add_argument("-d", "--deck", default=None, help="Target Anki deck name")
     parser.add_argument("-p", "--prompt", default=None, help="Prompt template file")
+    parser.add_argument("-s", "--schema", default=None, help="Card JSON/YAML schema file")
     parser.add_argument("-c", "--css", default=None, help="Card CSS file")
     parser.add_argument("-f", "--front", default=None, help="Front HTML template")
     parser.add_argument("-b", "--back", default=None, help="Back HTML template")
     parser.add_argument("-w", "--workers", type=int, default=None, help="Parallel workers")
     parser.add_argument("--cache-file", default=None, help="Cache JSONL file path")
     parser.add_argument("--no-cache", action="store_true", help="Disable cache lookup/write")
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Bypass cache reads and regenerate cards (still updates cache on disk)",
+    )
+    parser.add_argument(
+        "--re-render",
+        action="store_true",
+        help="Fast path (0 LLM calls): re-render cached cards with current HTML/CSS templates and update Anki in-place",
+    )
+    parser.add_argument(
+        "--filter-tag",
+        "--filter-pos",
+        dest="filter_tag",
+        default=None,
+        help="Comma-separated POS filter for replace-deck mode (e.g. 'verb,preposition,adjective')",
+    )
     parser.add_argument("--sync", action="store_true", help="Sync cards to Anki via AnkiConnect")
     parser.add_argument(
         "--deck-mode",
@@ -86,6 +118,8 @@ def main() -> None:
     settings = load_settings()
     if args.prompt is not None:
         settings.prompt.template_file = Path(args.prompt)
+    if args.schema is not None:
+        settings.style.schema_file = Path(args.schema)
     if args.css is not None:
         settings.style.css_file = Path(args.css)
     if args.front is not None:
@@ -103,16 +137,41 @@ def main() -> None:
     if args.no_cache:
         settings.cache.enabled = False
 
+    renderer = TemplateRenderer(settings)
+
+    # Fast 0-LLM path: re-render cached cards with updated HTML/CSS templates
+    if args.re_render:
+        cache = JsonlCache(settings.cache.file)
+        cached_cards = cache.all_cards()
+        if not cached_cards:
+            logger.warning("No cached cards found in %s; nothing to re-render", settings.cache.file)
+            return
+        logger.info("Re-rendering %d cached cards (0 LLM calls)", len(cached_cards))
+        if args.sync:
+            settings.anki.deck_mode = DeckMode.REPLACE_DECK
+            push_to_anki(cached_cards, settings=settings, renderer=renderer)
+        output_path = args.output or (None if args.sync else "deck.apkg")
+        if output_path is not None:
+            out = generate_apkg(cached_cards, output_path, settings=settings, renderer=renderer)
+            logger.info("Wrote %d re-rendered cards to %s", len(cached_cards), out)
+        return
+
     mode = settings.anki.deck_mode
     output_path = args.output or (None if args.sync else "deck.apkg")
+    allowed_tags = (
+        {p.strip().lower() for p in args.filter_tag.split(",") if p.strip()}
+        if args.filter_tag
+        else None
+    )
 
     logger.info(
-        "Loaded settings: method=%s model=%s workers=%d deck=%s mode=%s",
+        "Loaded settings: method=%s model=%s workers=%d deck=%s mode=%s schema=%s",
         settings.method.method,
         settings.llm.model,
         settings.method.workers,
         settings.anki.deck,
         mode.value,
+        settings.style.schema_file,
     )
 
     client: AnkiConnectClient | None = None
@@ -120,16 +179,30 @@ def main() -> None:
 
     if mode == DeckMode.REPLACE_DECK:
         client = AnkiConnectClient(settings)
-        existing_notes = client.fetch_deck_notes(settings.anki.deck)
+        all_notes = client.fetch_deck_notes(settings.anki.deck)
+        if allowed_tags is not None:
+            existing_notes = [
+                n for n in all_notes
+                if _note_matches_tag(n, allowed_tags, settings.style.tag_prefix.strip())
+            ]
+            logger.info(
+                "Filtered %d/%d notes in '%s' matching tags %s",
+                len(existing_notes),
+                len(all_notes),
+                settings.anki.deck,
+                sorted(allowed_tags),
+            )
+        else:
+            existing_notes = all_notes
         words = _extract_unique_deck_words(existing_notes)
         logger.info(
-            "Fetched %d notes (%d unique words) from Anki deck '%s'",
+            "Fetched %d target notes (%d unique words) from Anki deck '%s'",
             len(existing_notes),
             len(words),
             settings.anki.deck,
         )
         if not words:
-            logger.warning("No notes found in Anki deck '%s'; nothing to do", settings.anki.deck)
+            logger.warning("No matching notes found in Anki deck '%s'; nothing to do", settings.anki.deck)
             return
     else:
         word_file = Path(args.input) if args.input is not None else settings.words.file
@@ -162,13 +235,14 @@ def main() -> None:
                     logger.info("All words already exist in '%s'; nothing to add", settings.anki.deck)
                     return
 
-    cache = JsonlCache(settings.cache.file) if settings.cache.enabled else None
-    renderer = TemplateRenderer(settings)
+    schema = load_card_schema(settings.style.schema_file)
+    cache = JsonlCache(settings.cache.file, schema=schema) if settings.cache.enabled else None
     fetcher = create_fetcher(settings, renderer=renderer)
     cards = fetcher.fetch_many(
         words,
         workers=settings.method.workers,
         cache=cache,
+        ignore_cache_reads=args.refresh,
     )
 
     if args.sync:
