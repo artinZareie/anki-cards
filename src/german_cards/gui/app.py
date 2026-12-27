@@ -20,6 +20,7 @@ from german_cards.apkg import generate_apkg
 from german_cards.cache import JsonlCache
 from german_cards.config import DeckMode, FetchMode, Settings, load_settings, save_settings_to_toml
 from german_cards.fetcher import create_fetcher
+from german_cards.llm_filter import filter_words_with_llm
 from german_cards.gui.card_preview import (
     build_back_face,
     build_front_face,
@@ -118,6 +119,7 @@ class GermanCardsApp:
         # Templates Editor state
         self.active_template_key: str = "schema"
         self.force_refresh: bool = False
+        self.llm_filter_query: str = ""
         self.template_buffers: dict[str, str] = {}
 
         # Execution / Progress state
@@ -911,6 +913,16 @@ class GermanCardsApp:
                         spacing=12,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[method_dd, cache_switch, refresh_switch],
+                    ),
+                    ft.TextField(
+                        label="LLM Smart Filter (optional — regenerates only matching words)",
+                        value=self.llm_filter_query,
+                        hint_text="e.g. words that require a preposition (time, places, verbs, nouns)",
+                        prefix_icon=ft.Icons.FILTER_ALT_ROUNDED,
+                        border=input_border(p),
+                        bgcolor=p.surface_alt,
+                        filled=True,
+                        on_change=self._on_llm_filter_change,
                     ),
                     ft.Row(
                         spacing=12,
@@ -1844,6 +1856,9 @@ class GermanCardsApp:
     def _on_refresh_toggle(self, e: ft.ControlEvent) -> None:
         self.force_refresh = bool(e.control.value)
 
+    def _on_llm_filter_change(self, e: ft.ControlEvent) -> None:
+        self.llm_filter_query = e.control.value or ""
+
     def _clear_logs(self, e: ft.ControlEvent) -> None:
         self.logs.clear()
         self._refresh_view()
@@ -2018,6 +2033,38 @@ class GermanCardsApp:
                         self._toast("All words already exist in your Anki deck!", kind="info")
                         return
 
+            llm_criteria = self.llm_filter_query.strip()
+            if llm_criteria:
+                self.progress_label = f"LLM filtering {len(words)} words..."
+                self._refresh_view()
+
+                def on_filter_batch(done_b: int, total_b: int, matched_so_far: int) -> None:
+                    def _tick() -> None:
+                        self.progress_label = f"LLM filter batch {done_b}/{total_b} ({matched_so_far} matched)..."
+                        if self.active_nav == 0:
+                            self.progress_text.value = self.progress_label
+                            self.log_list.controls = self._build_log_lines()
+                            self.page.update()
+                    loop.call_soon_threadsafe(_tick)
+
+                words = await asyncio.to_thread(
+                    filter_words_with_llm,
+                    words,
+                    llm_criteria,
+                    self.settings,
+                    on_batch=on_filter_batch,
+                )
+                if not words:
+                    self._toast("LLM filter matched 0 words.", kind="warning")
+                    return
+                if existing_notes is not None:
+                    matched_keys: set[str] = set()
+                    for w in words:
+                        matched_keys |= word_match_keys(w)
+                    existing_notes = [
+                        n for n in existing_notes if (word_match_keys(n.word) & matched_keys)
+                    ]
+
             schema = load_card_schema(self.settings.style.schema_file)
             cache = (
                 JsonlCache(self.settings.cache.file, schema=schema)
@@ -2047,7 +2094,7 @@ class GermanCardsApp:
                 words,
                 self.settings.method.workers,
                 cache,
-                ignore_cache_reads=self.force_refresh,
+                ignore_cache_reads=self.force_refresh or bool(llm_criteria),
                 on_progress=on_progress,
                 cancel_event=self.cancel_event,
             )

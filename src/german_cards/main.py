@@ -15,6 +15,7 @@ from german_cards.apkg import generate_apkg
 from german_cards.cache import JsonlCache
 from german_cards.config import DeckMode, load_settings
 from german_cards.fetcher import create_fetcher
+from german_cards.llm_filter import filter_words_with_llm
 from german_cards.models import load_card_schema
 from german_cards.reader import read_word_list
 from german_cards.renderer import TemplateRenderer
@@ -100,6 +101,22 @@ def main() -> None:
         dest="filter_tag",
         default=None,
         help="Comma-separated tag filter for replace-deck / migrate mode (e.g. 'verb,preposition,adjective')",
+    )
+    parser.add_argument(
+        "--llm-filter",
+        default=None,
+        help="Natural-language criterion for the LLM to filter words before regenerating (e.g. 'words that require a preposition')",
+    )
+    parser.add_argument(
+        "--filter-batch-size",
+        type=int,
+        default=120,
+        help="Words per LLM filter batch (default: 120)",
+    )
+    parser.add_argument(
+        "--filter-only",
+        action="store_true",
+        help="Print the filtered word list and exit without regenerating or syncing",
     )
     parser.add_argument("--sync", action="store_true", help="Sync cards to Anki via AnkiConnect")
     parser.add_argument(
@@ -281,6 +298,30 @@ def main() -> None:
                     logger.info("All words already exist in '%s'; nothing to add", settings.anki.deck)
                     return
 
+    if args.llm_filter:
+        words = filter_words_with_llm(
+            words,
+            args.llm_filter,
+            settings,
+            batch_size=max(1, args.filter_batch_size),
+        )
+        if not words:
+            logger.warning("LLM filter matched 0 words; nothing to regenerate")
+            return
+        if existing_notes is not None:
+            matched_keys: set[str] = set()
+            for w in words:
+                matched_keys |= word_match_keys(w)
+            existing_notes = [
+                n for n in existing_notes if (word_match_keys(n.word) & matched_keys)
+            ]
+
+    if args.filter_only:
+        print("\n".join(words))
+        return
+
+    # Completely regenerate when --refresh or --llm-filter is used
+    force_regenerate = args.refresh or bool(args.llm_filter)
     schema = load_card_schema(settings.style.schema_file)
     cache = JsonlCache(settings.cache.file, schema=schema) if settings.cache.enabled else None
     fetcher = create_fetcher(settings, renderer=renderer)
@@ -288,7 +329,7 @@ def main() -> None:
         words,
         workers=settings.method.workers,
         cache=cache,
-        ignore_cache_reads=args.refresh,
+        ignore_cache_reads=force_regenerate,
     )
 
     if args.sync:
