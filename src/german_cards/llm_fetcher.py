@@ -10,6 +10,7 @@ from jinja2 import Environment
 from openai import OpenAI
 
 from german_cards.config import Settings
+from german_cards.cambridge import fetch_cambridge_entry
 from german_cards.dwds import fetch_dwds_entry
 from german_cards.fetcher import WordFetcher
 from german_cards.models import CardData, load_card_schema
@@ -128,5 +129,32 @@ class DWDSLLMWordFetcher(LLMWordFetcher):
             base_url=self._dwds_base_url,
             timeout=self._dwds_timeout,
             max_examples=self._dwds_max_examples,
+        )
+        return self._complete(entry.to_prompt_text(), label=word)
+
+
+class CambridgeLLMWordFetcher(LLMWordFetcher):
+    def __init__(
+        self,
+        settings: Settings,
+        renderer: TemplateRenderer | None = None,
+    ) -> None:
+        super().__init__(
+            settings,
+            renderer=renderer,
+            prompt_path=settings.prompt.dwds_template_file,
+        )
+        self._cambridge_base_url = settings.cambridge.base_url
+        self._cambridge_pron_url = settings.cambridge.pronunciation_url
+        self._cambridge_timeout = settings.cambridge.timeout
+        self._cambridge_max_examples = settings.cambridge.max_examples
+
+    def fetch(self, word: str) -> CardData:
+        entry = fetch_cambridge_entry(
+            word,
+            base_url=self._cambridge_base_url,
+            pronunciation_url=self._cambridge_pron_url,
+            timeout=self._cambridge_timeout,
+            max_examples=self._cambridge_max_examples,
         )
         return self._complete(entry.to_prompt_text(), label=word)

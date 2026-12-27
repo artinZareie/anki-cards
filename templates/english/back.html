@@ -1,0 +1,54 @@
+<div class="header-row">
+  <span class="header">{{ card.word }}</span>
+  {% if card.part_of_speech %}
+  <span class="pos-badge">{{ card.part_of_speech | replace("_", " ") }}</span>
+  {% endif %}
+</div>
+
+{% set ipas = [] %}
+{% if card.us_ipa %}{% set _ = ipas.append("US /" ~ card.us_ipa.strip("/") ~ "/") %}{% endif %}
+{% if card.uk_ipa and card.uk_ipa != card.us_ipa %}{% set _ = ipas.append("UK /" ~ card.uk_ipa.strip("/") ~ "/") %}{% endif %}
+{% if ipas %}
+<div class="ipa">{{ ipas | join(" · ") }}</div>
+{% endif %}
+
+{% if card.word_forms or card.prepositions %}
+<div class="section grammar">
+  {% if card.word_forms %}<div><span class="grammar-label">Forms:</span> {{ card.word_forms }}</div>{% endif %}
+  {% if card.prepositions %}<div><span class="grammar-label">Prepositions:</span> {{ card.prepositions }}</div>{% endif %}
+</div>
+{% endif %}
+
+<div class="section">
+  <div class="section-title">Meanings &amp; Examples</div>
+  <ol class="meanings">
+  {% for item in card.meanings %}
+    <li class="meaning-item">
+      <div class="meaning-text">
+        {{ item.meaning }}
+        {% if item.preposition %}<span class="meaning-prep">{{ item.preposition }}</span>{% endif %}
+      </div>
+      {% if item.examples %}
+      <ul class="meaning-examples">
+        {% for ex in item.examples %}
+        <li class="example">{{ ex }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+</div>
+
+{% if card.synonyms %}
+<div class="section synonyms-row">
+  <span class="section-title">Synonyms:</span>
+  {% for syn in card.synonyms %}
+  <span class="syn-chip">{{ syn }}</span>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if card.notes %}
+<div class="notes">{{ card.notes }}</div>
+{% endif %}

@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from german_cards.cache import JsonlCache
-from german_cards.config import FetchMode, Settings
+from german_cards.config import FetchMode, ScraperType, Settings
 from german_cards.models import CardData
 from german_cards.renderer import TemplateRenderer
 
@@ -105,6 +105,10 @@ def create_fetcher(
 
         return LLMWordFetcher(settings, renderer=renderer)
     if settings.method.method == FetchMode.DICTIONARY_FETCH:
+        if settings.method.scraper == ScraperType.CAMBRIDGE:
+            from german_cards.llm_fetcher import CambridgeLLMWordFetcher
+
+            return CambridgeLLMWordFetcher(settings, renderer=renderer)
         from german_cards.llm_fetcher import DWDSLLMWordFetcher
 
         return DWDSLLMWordFetcher(settings, renderer=renderer)

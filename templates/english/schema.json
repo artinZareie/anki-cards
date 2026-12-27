@@ -1,0 +1,116 @@
+{
+  "title": "EnglishCardData",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "word": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Base English lemma or idiom/phrase in standard capitalization (lowercase unless proper noun)."
+    },
+    "part_of_speech": {
+      "type": "string",
+      "enum": [
+        "noun",
+        "verb",
+        "adjective",
+        "adverb",
+        "preposition",
+        "idiom",
+        "phrasal_verb",
+        "phrase"
+      ],
+      "description": "Primary part of speech or expression type."
+    },
+    "us_ipa": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "General American IPA transcription without surrounding slashes, e.g. 'ɪmˈpiːd'."
+    },
+    "uk_ipa": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "British RP IPA transcription without surrounding slashes, e.g. 'ɪmˈpiːd'."
+    },
+    "word_forms": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Key inflected forms if irregular or helpful (e.g. 'deterred / deterring', 'pl. criteria', 'murkier / murkiest'); null if regular/obvious."
+    },
+    "prepositions": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Common prepositions or grammatical patterns used with this word (e.g. 'to (accustomed to sth.)', 'from (deter sb. from doing sth.)', 'with (infatuated with sb.)', 'in (culminate in sth.)'); null if no fixed preposition applies."
+    },
+    "meanings": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Distinct meanings ordered by frequency (max 4 core senses), each with its own natural example sentences.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "meaning": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Clear, concise English definition (not overly wordy)."
+          },
+          "preposition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional sense-specific preposition or pattern (e.g. '+ to', '+ from doing sth.', '+ with sb.', '+ against'); null if not applicable."
+          },
+          "examples": {
+            "type": "array",
+            "minItems": 1,
+            "description": "2-3 natural, complete, vivid English example sentences illustrating this exact meaning.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "meaning",
+          "preposition",
+          "examples"
+        ]
+      }
+    },
+    "synonyms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Up to 4 concise, accurate synonyms (empty list if none fit well)."
+    },
+    "notes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Brief optional note on register (formal, literary, informal), nuance, or common mistake."
+    }
+  },
+  "required": [
+    "word",
+    "part_of_speech",
+    "us_ipa",
+    "uk_ipa",
+    "word_forms",
+    "prepositions",
+    "meanings",
+    "synonyms",
+    "notes"
+  ]
+}

@@ -1,29 +1,12 @@
-[prompt]
-template_file = "prompts/system.md"
-dwds_template_file = "prompts/dwds.md"
-
-[style]
-schema_file = "templates/schema.json"
-css_file = "templates/card.css"
-front_file = "templates/front.html"
-back_file = "templates/back.html"
-key_field = "word"
-tag_field = "part_of_speech"
-tag_prefix = "pos"
-
-[words]
-file = "words.txt"
+profile = "german"
 
 [anki]
 url = "http://localhost:8765"
 port = 8765
 username = ""
 password = ""
-deck = "German::Vocab"
-# Modes: "append" (don't touch existing cards), "replace-deck" (replace every card in target deck),
-# "replace-words" (replace/add all words in word list), "dry-run"
+# Modes: "append", "replace-deck", "replace-words", "migrate", "dry-run"
 deck_mode = "append"
-note_type = "GermanCard"
 timeout = 10.0
 
 [llm]
@@ -36,10 +19,49 @@ base_url = "https://www.dwds.de/wb"
 timeout = 10.0
 max_examples = 5
 
+[cambridge]
+base_url = "https://dictionary.cambridge.org/dictionary/english"
+pronunciation_url = "https://dictionary.cambridge.org/pronunciation/english"
+timeout = 10.0
+max_examples = 4
+
 [cache]
 enabled = true
-file = ".cache/cards.jsonl"
 
 [method]
 method = "scrape"
 workers = 4
+
+[profiles.german]
+scraper = "dwds"
+template_file = "prompts/german/system.md"
+scrape_template_file = "prompts/german/dwds.md"
+schema_file = "templates/german/schema.json"
+css_file = "templates/german/card.css"
+front_file = "templates/german/front.html"
+back_file = "templates/german/back.html"
+key_field = "word"
+tag_field = "part_of_speech"
+tag_prefix = "pos"
+words_file = "words.txt"
+deck = "German::Vocab"
+source_deck = ""
+note_type = "GermanCard"
+cache_file = ".cache/german_cards.jsonl"
+
+[profiles.english]
+scraper = "cambridge"
+template_file = "prompts/english/system.md"
+scrape_template_file = "prompts/english/cambridge.md"
+schema_file = "templates/english/schema.json"
+css_file = "templates/english/card.css"
+front_file = "templates/english/front.html"
+back_file = "templates/english/back.html"
+key_field = "word"
+tag_field = "part_of_speech"
+tag_prefix = "pos"
+words_file = "wordlist.txt"
+deck = "English::Vocab"
+source_deck = "English LN words"
+note_type = "EnglishCard"
+cache_file = ".cache/english_cards.jsonl"

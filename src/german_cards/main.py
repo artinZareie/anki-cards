@@ -61,11 +61,21 @@ def _note_matches_tag(note: AnkiNote, allowed_tags: set[str], tag_prefix: str) -
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate and sync German Anki flashcards"
+        description="Generate and sync Anki flashcards (German, English, or custom schemas)"
     )
     parser.add_argument("input", nargs="?", help="Path to word list file")
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="Language/deck profile defined in cards.toml (e.g. 'german', 'english')",
+    )
     parser.add_argument("-o", "--output", default=None, help="Output .apkg file path")
     parser.add_argument("-d", "--deck", default=None, help="Target Anki deck name")
+    parser.add_argument(
+        "--source-deck",
+        default=None,
+        help="Old/source Anki deck to read words from when using --deck-mode migrate (never modified)",
+    )
     parser.add_argument("-p", "--prompt", default=None, help="Prompt template file")
     parser.add_argument("-s", "--schema", default=None, help="Card JSON/YAML schema file")
     parser.add_argument("-c", "--css", default=None, help="Card CSS file")
@@ -89,7 +99,7 @@ def main() -> None:
         "--filter-pos",
         dest="filter_tag",
         default=None,
-        help="Comma-separated POS filter for replace-deck mode (e.g. 'verb,preposition,adjective')",
+        help="Comma-separated tag filter for replace-deck / migrate mode (e.g. 'verb,preposition,adjective')",
     )
     parser.add_argument("--sync", action="store_true", help="Sync cards to Anki via AnkiConnect")
     parser.add_argument(
@@ -100,6 +110,7 @@ def main() -> None:
             "Sync mode: 'append' (do not touch existing cards), "
             "'replace-deck' (fetch & replace every card in target deck), "
             "'replace-words' (replace/add all words from word list), "
+            "'migrate' (read words from --source-deck, regenerate & write into target --deck without touching source), "
             "'dry-run' (preview without modifying Anki)"
         ),
     )
@@ -115,7 +126,7 @@ def main() -> None:
 
     _configure_logging(args.verbose)
 
-    settings = load_settings()
+    settings = load_settings(profile=args.profile)
     if args.prompt is not None:
         settings.prompt.template_file = Path(args.prompt)
     if args.schema is not None:
@@ -128,6 +139,8 @@ def main() -> None:
         settings.style.back_file = Path(args.back)
     if args.deck is not None:
         settings.anki.deck = args.deck
+    if args.source_deck is not None:
+        settings.anki.source_deck = args.source_deck
     if args.deck_mode is not None:
         settings.anki.deck_mode = DeckMode(args.deck_mode)
     if args.workers is not None:
@@ -165,19 +178,52 @@ def main() -> None:
     )
 
     logger.info(
-        "Loaded settings: method=%s model=%s workers=%d deck=%s mode=%s schema=%s",
+        "Loaded settings: profile=%s method=%s scraper=%s model=%s workers=%d deck=%s mode=%s",
+        settings.profile,
         settings.method.method,
+        settings.method.scraper,
         settings.llm.model,
         settings.method.workers,
         settings.anki.deck,
         mode.value,
-        settings.style.schema_file,
     )
 
     client: AnkiConnectClient | None = None
     existing_notes: list[AnkiNote] | None = None
 
-    if mode == DeckMode.REPLACE_DECK:
+    if mode == DeckMode.MIGRATE:
+        source_deck = settings.anki.source_deck.strip()
+        if not source_deck:
+            raise ValueError(
+                "Migrate mode requires --source-deck (or source_deck in cards.toml)"
+            )
+        if source_deck == settings.anki.deck:
+            raise ValueError(
+                f"Source deck and target deck cannot be the same ('{source_deck}') in migrate mode. "
+                "Use --deck to specify a new target deck, or use --deck-mode replace-deck."
+            )
+        client = AnkiConnectClient(settings)
+        source_notes = client.fetch_deck_notes(source_deck)
+        if allowed_tags is not None:
+            source_notes = [
+                n for n in source_notes
+                if _note_matches_tag(n, allowed_tags, settings.style.tag_prefix.strip())
+            ]
+        words = _extract_unique_deck_words(source_notes)
+        logger.info(
+            "Migrate: fetched %d notes (%d unique words) from '%s' -> target '%s' (source untouched)",
+            len(source_notes),
+            len(words),
+            source_deck,
+            settings.anki.deck,
+        )
+        if not words:
+            logger.warning("No matching notes found in source deck '%s'; nothing to migrate", source_deck)
+            return
+        # existing_notes stays None so push_to_anki fetches the TARGET deck's notes, never touching source_deck
+        existing_notes = None
+
+    elif mode == DeckMode.REPLACE_DECK:
         client = AnkiConnectClient(settings)
         all_notes = client.fetch_deck_notes(settings.anki.deck)
         if allowed_tags is not None:

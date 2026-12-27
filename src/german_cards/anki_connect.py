@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -180,6 +181,10 @@ class AnkiConnectClient:
             self.invoke("deleteNotes", notes=note_ids)
         return len(note_ids)
 
+    def store_media_file(self, filename: str, data: bytes) -> str | None:
+        encoded = base64.b64encode(data).decode("ascii")
+        return self.invoke("storeMediaFile", filename=filename, data=encoded)
+
     def add_notes(self, notes: list[dict[str, Any]]) -> list[int | None]:
         if not notes:
             return []
@@ -324,7 +329,7 @@ def push_to_anki(
         )
         return {"added": 0, "updated": updated, "skipped": skipped}
 
-    if mode == DeckMode.REPLACE_WORDS:
+    if mode in (DeckMode.REPLACE_WORDS, DeckMode.MIGRATE):
         updated = 0
         updated_ids: set[int] = set()
         new_payloads: list[dict[str, Any]] = []
@@ -357,8 +362,9 @@ def push_to_anki(
         added = sum(1 for r in results if r is not None)
         skipped = len(results) - added
         logger.info(
-            "Synced '%s' (replace-words): %d updated in-place, %d added, %d skipped",
+            "Synced '%s' (%s): %d updated in-place, %d added, %d skipped",
             deck_name,
+            mode.value,
             updated,
             added,
             skipped,

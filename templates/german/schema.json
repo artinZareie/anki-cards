@@ -1,0 +1,174 @@
+{
+  "title": "CardData",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "word": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Base German lemma without article (nominative singular for nouns, infinitive for verbs, positive stem for adjectives/adverbs)."
+    },
+    "ipa": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Standard German IPA transcription without surrounding slashes, e.g. 'bəˈkɔmən' or 'tɪʃ'."
+    },
+    "part_of_speech": {
+      "type": "string",
+      "enum": [
+        "noun",
+        "verb",
+        "adjective",
+        "adverb",
+        "preposition",
+        "phrase"
+      ],
+      "description": "Part of speech of the entry."
+    },
+    "meanings": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Distinct English meanings ordered by frequency, each with its own complete German example sentences.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "meaning": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Concise English meaning (1-4 words). Group near-synonyms together."
+          },
+          "government": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional sense-specific case/preposition government if this meaning uses a specific case or preposition (e.g. 'auf + Akk.', '+ Dat.', 'jdn. + Akk.'); null if same as main entry or not applicable."
+          },
+          "examples": {
+            "type": "array",
+            "minItems": 1,
+            "description": "2-3 short, complete, grammatical German example sentences illustrating this specific meaning.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "de": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Complete, natural German example sentence with proper punctuation."
+                },
+                "en": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Natural English translation of the German sentence."
+                }
+              },
+              "required": [
+                "de",
+                "en"
+              ]
+            }
+          }
+        },
+        "required": [
+          "meaning",
+          "government",
+          "examples"
+        ]
+      }
+    },
+    "article": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "der",
+        "die",
+        "das",
+        null
+      ],
+      "description": "Grammatical gender article ('der', 'die', or 'das') for nouns; null for non-nouns."
+    },
+    "plural": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Plural form without article for nouns (e.g. 'Tische', 'Häuser', '-'); null for non-nouns."
+    },
+    "conjugation_present": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Slash-joined 6 present-tense forms ich/du/er_sie_es/wir/ihr/sie_Sie for verbs; null otherwise."
+    },
+    "auxiliary": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Perfekt auxiliary ('haben', 'sein', or 'haben/sein') for verbs; null otherwise."
+    },
+    "prateritum": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "3rd-person singular Präteritum form for verbs (e.g. 'bekam'); null otherwise."
+    },
+    "perfekt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Perfekt form with auxiliary + Partizip II for verbs (e.g. 'hat bekommen'); null otherwise."
+    },
+    "comparative": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Comparative form for adjectives (e.g. 'schneller'); null otherwise."
+    },
+    "superlative": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Superlative form with 'am' for adjectives (e.g. 'am schnellsten'); null otherwise."
+    },
+    "government": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "REQUIRED for verbs, prepositions, adjectives, and nouns that govern a specific case or preposition. Use standard German dictionary notation: '+ Akk.', '+ Dat.', '+ Gen.', 'jdm. + Dat., etw. + Akk.', 'auf + Akk.', 'an + Akk.', 'vor + Dat.', 'sich + Akk. + über + Akk.'. Null only if the word does not govern a case or preposition."
+    },
+    "notes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Brief optional note such as CEFR level, register, or stem-change note."
+    }
+  },
+  "required": [
+    "word",
+    "ipa",
+    "part_of_speech",
+    "meanings",
+    "article",
+    "plural",
+    "conjugation_present",
+    "auxiliary",
+    "prateritum",
+    "perfekt",
+    "comparative",
+    "superlative",
+    "government",
+    "notes"
+  ]
+}

@@ -45,6 +45,7 @@ MODE_DESCRIPTIONS: dict[DeckMode, str] = {
     DeckMode.APPEND: "Don't touch existing cards — only add new words from your list.",
     DeckMode.REPLACE_DECK: "Fetch every card in the target Anki deck, regenerate & update in-place.",
     DeckMode.REPLACE_WORDS: "Update matching words in-place, add missing ones, leave others untouched.",
+    DeckMode.MIGRATE: "Fetch words from an old source deck, regenerate & write into the new target deck (source untouched).",
     DeckMode.DRY_RUN: "Generate & preview without modifying your Anki deck.",
 }
 
@@ -143,7 +144,7 @@ class GermanCardsApp:
         return DARK_PALETTE if self.dark_mode else LIGHT_PALETTE
 
     def _configure_page(self) -> None:
-        self.page.title = "German Cards Studio"
+        self.page.title = "Flashcard Forge Studio"
         self.page.window.width = 1320
         self.page.window.height = 860
         self.page.window.min_width = 1040
@@ -180,12 +181,12 @@ class GermanCardsApp:
 
     def _template_paths(self) -> dict[str, tuple[str, Path]]:
         return {
-            "schema": ("templates/schema.json", self.settings.style.schema_file),
-            "dwds": ("prompts/dwds.md", self.settings.prompt.dwds_template_file),
-            "system": ("prompts/system.md", self.settings.prompt.template_file),
-            "front": ("templates/front.html", self.settings.style.front_file),
-            "back": ("templates/back.html", self.settings.style.back_file),
-            "css": ("templates/card.css", self.settings.style.css_file),
+            "schema": (self.settings.style.schema_file.name, self.settings.style.schema_file),
+            "scrape": (self.settings.prompt.dwds_template_file.name, self.settings.prompt.dwds_template_file),
+            "system": (self.settings.prompt.template_file.name, self.settings.prompt.template_file),
+            "front": (self.settings.style.front_file.name, self.settings.style.front_file),
+            "back": (self.settings.style.back_file.name, self.settings.style.back_file),
+            "css": (self.settings.style.css_file.name, self.settings.style.css_file),
         }
 
     def _load_template_buffers(self) -> None:
@@ -353,13 +354,13 @@ class GermanCardsApp:
                     spacing=1,
                     controls=[
                         ft.Text(
-                            "German Cards",
+                            "Card Forge",
                             size=16,
                             weight=ft.FontWeight.W_800,
                             color=p.text,
                         ),
                         ft.Text(
-                            "Anki Studio v0.2",
+                            f"Profile: {self.settings.profile.capitalize()}",
                             size=11,
                             color=p.text_subtle,
                         ),
@@ -445,11 +446,35 @@ class GermanCardsApp:
             ),
         )
 
+        profile_pills: list[ft.Control] = []
+        for pname in sorted(self.settings.profiles.keys()):
+            is_active = self.settings.profile == pname
+            profile_pills.append(
+                ft.Container(
+                    expand=True,
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=7),
+                    border_radius=ft.BorderRadius.all(10),
+                    gradient=accent_gradient(p) if is_active else None,
+                    bgcolor=None if is_active else p.surface_alt,
+                    border=None if is_active else ft.Border.all(1, p.border),
+                    alignment=ft.Alignment.CENTER,
+                    ink=True,
+                    on_click=lambda e, n=pname: self._switch_profile(n),
+                    content=ft.Text(
+                        pname.capitalize(),
+                        size=12,
+                        weight=ft.FontWeight.W_700 if is_active else ft.FontWeight.W_500,
+                        color=ft.Colors.WHITE if is_active else p.text_muted,
+                    ),
+                )
+            )
+
         return ft.Column(
             expand=True,
             spacing=14,
             controls=[
-                ft.Container(padding=ft.Padding.only(left=4, bottom=8), content=brand),
+                ft.Container(padding=ft.Padding.only(left=4, bottom=4), content=brand),
+                ft.Row(spacing=6, controls=profile_pills),
                 ft.Column(spacing=6, controls=nav_controls),
                 ft.Container(expand=True),
                 status_card,
@@ -717,6 +742,7 @@ class GermanCardsApp:
             (DeckMode.APPEND, "Append"),
             (DeckMode.REPLACE_DECK, "Replace Deck"),
             (DeckMode.REPLACE_WORDS, "Replace Words"),
+            (DeckMode.MIGRATE, "Migrate"),
             (DeckMode.DRY_RUN, "Dry Run"),
         ]
         for mode_enum, label in mode_labels:
@@ -746,7 +772,7 @@ class GermanCardsApp:
             label="Fetch Engine",
             value=self.settings.method.method.value,
             options=[
-                ft.DropdownOption(key=FetchMode.DICTIONARY_FETCH.value, text="DWDS Scrape + LLM (Recommended)"),
+                ft.DropdownOption(key=FetchMode.DICTIONARY_FETCH.value, text=f"{self.settings.method.scraper.value.upper()} Scrape + LLM (Recommended)"),
                 ft.DropdownOption(key=FetchMode.LLM_FETCH.value, text="Direct LLM Only"),
             ],
             border=input_border(p),
@@ -842,6 +868,44 @@ class GermanCardsApp:
                                 ),
                             ],
                         ),
+                    ),
+                    *(
+                        [
+                            ft.Row(
+                                spacing=10,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Dropdown(
+                                        label="Source Deck (old, untouched)",
+                                        value=self.settings.anki.source_deck or None,
+                                        options=[
+                                            ft.DropdownOption(key=d, text=d)
+                                            for d in dict.fromkeys(
+                                                ([self.settings.anki.source_deck] if self.settings.anki.source_deck else [])
+                                                + self.available_decks
+                                            )
+                                        ],
+                                        border=input_border(p),
+                                        bgcolor=p.surface_alt,
+                                        filled=True,
+                                        expand=True,
+                                        on_select=self._on_source_deck_select,
+                                    ),
+                                    ft.Icon(ft.Icons.ARROW_FORWARD_ROUNDED, size=18, color=p.accent),
+                                    ft.TextField(
+                                        label="Target Deck (new)",
+                                        value=self.settings.anki.deck,
+                                        border=input_border(p),
+                                        bgcolor=p.surface_alt,
+                                        filled=True,
+                                        expand=True,
+                                        on_change=self._on_target_deck_inline_change,
+                                    ),
+                                ],
+                            )
+                        ]
+                        if self.settings.anki.deck_mode == DeckMode.MIGRATE
+                        else []
                     ),
                     ft.Row(
                         spacing=12,
@@ -1377,8 +1441,14 @@ class GermanCardsApp:
                                         disabled=not self.deck_notes,
                                         on_click=self._import_deck_words_to_editor,
                                     ),
+                                    ft.OutlinedButton(
+                                        content="Migrate to New Deck",
+                                        icon=ft.Icons.DRIVE_FILE_MOVE_ROUNDED,
+                                        disabled=self.is_running or not self.deck_notes,
+                                        on_click=self._prepare_migrate_from_explorer,
+                                    ),
                                     ft.FilledButton(
-                                        content="Fix Entire Deck (replace-deck)",
+                                        content="Fix Entire Deck",
                                         icon=ft.Icons.AUTO_AWESOME_ROUNDED,
                                         disabled=self.is_running,
                                         on_click=lambda e: self.page.run_task(
@@ -1581,7 +1651,10 @@ class GermanCardsApp:
             label="AnkiConnect URL", value=s.anki.url, border=input_border(p), filled=True, bgcolor=p.surface_alt
         )
         self.set_anki_deck = ft.TextField(
-            label="Default Deck", value=s.anki.deck, border=input_border(p), filled=True, bgcolor=p.surface_alt
+            label="Target Deck", value=s.anki.deck, border=input_border(p), filled=True, bgcolor=p.surface_alt
+        )
+        self.set_anki_source_deck = ft.TextField(
+            label="Source Deck (for Migrate mode)", value=s.anki.source_deck, border=input_border(p), filled=True, bgcolor=p.surface_alt
         )
         self.set_anki_model = ft.TextField(
             label="Note Type", value=s.anki.note_type, border=input_border(p), filled=True, bgcolor=p.surface_alt
@@ -1629,7 +1702,7 @@ class GermanCardsApp:
                 controls=[
                     ft.Text("AnkiConnect", size=16, weight=ft.FontWeight.W_700, color=p.text),
                     self.set_anki_url,
-                    self.set_anki_deck,
+                    ft.Row(spacing=12, controls=[ft.Container(content=self.set_anki_deck, expand=True), ft.Container(content=self.set_anki_source_deck, expand=True)]),
                     ft.Row(spacing=12, controls=[self.set_anki_model, self.set_anki_timeout]),
                 ],
             ),
@@ -1716,9 +1789,49 @@ class GermanCardsApp:
         self.stat_words_val.value = str(len(_parse_words_text(self.words_raw)))
         self.page.update()
 
+    def _switch_profile(self, name: str) -> None:
+        if self.is_running or name == self.settings.profile:
+            return
+        self.settings.sync_active_profile_from_current()
+        self.settings.apply_profile(name)
+        self.words_path = self.settings.words.file or Path("words.txt")
+        self.words_raw = (
+            self.words_path.read_text(encoding="utf-8")
+            if self.words_path.exists()
+            else ""
+        )
+        self.cards = []
+        self.card_source_words = []
+        self.selected_card_idx = 0
+        self.card_pos_filter = "all"
+        self._load_initial_cache()
+        self._load_template_buffers()
+        self._append_log("INFO", f"Switched profile to '{name}' (deck: {self.settings.anki.deck}, scraper: {self.settings.method.scraper.value})")
+        self._refresh_view()
+        self.page.run_task(self._check_anki_connection, silent=True)
+
     def _set_deck_mode(self, mode: DeckMode) -> None:
         self.settings.anki.deck_mode = mode
         self._refresh_view()
+
+    def _on_source_deck_select(self, e: ft.ControlEvent) -> None:
+        if e.control.value:
+            self.settings.anki.source_deck = e.control.value
+
+    def _on_target_deck_inline_change(self, e: ft.ControlEvent) -> None:
+        val = (e.control.value or "").strip()
+        if val:
+            self.settings.anki.deck = val
+
+    def _prepare_migrate_from_explorer(self, e: ft.ControlEvent) -> None:
+        old_deck = self.settings.anki.deck
+        self.settings.anki.source_deck = old_deck
+        if not old_deck.endswith(" (Fixed)"):
+            self.settings.anki.deck = f"{old_deck} (Fixed)"
+        self.settings.anki.deck_mode = DeckMode.MIGRATE
+        self.active_nav = 0
+        self._refresh_view()
+        self._toast(f"Ready to migrate '{old_deck}' -> '{self.settings.anki.deck}'", kind="info")
 
     def _on_method_select(self, e: ft.ControlEvent) -> None:
         if e.control.value:
@@ -1834,7 +1947,31 @@ class GermanCardsApp:
             client: AnkiConnectClient | None = None
             existing_notes: list[AnkiNote] | None = None
 
-            if mode == DeckMode.REPLACE_DECK:
+            if mode == DeckMode.MIGRATE:
+                source_deck = self.settings.anki.source_deck.strip()
+                if not source_deck:
+                    self._toast("Select a Source Deck to migrate from!", kind="warning")
+                    return
+                if source_deck == self.settings.anki.deck:
+                    self._toast("Target deck must be different from Source deck in Migrate mode!", kind="error")
+                    return
+                self.progress_label = f"Fetching notes from source deck '{source_deck}'..."
+                self._refresh_view()
+                client = AnkiConnectClient(self.settings)
+                source_notes = await asyncio.to_thread(
+                    client.fetch_deck_notes, source_deck
+                )
+                self.anki_connected = True
+                words = _extract_unique_deck_words(source_notes)
+                self._append_log(
+                    "INFO",
+                    f"Migrate: fetched {len(source_notes)} notes ({len(words)} unique words) from '{source_deck}' -> '{self.settings.anki.deck}'",
+                )
+                if not words:
+                    self._toast(f"Source deck '{source_deck}' has no notes to migrate.", kind="warning")
+                    return
+                existing_notes = None
+            elif mode == DeckMode.REPLACE_DECK:
                 self.progress_label = f"Fetching notes from Anki deck '{self.settings.anki.deck}'..."
                 self._refresh_view()
                 client = AnkiConnectClient(self.settings)
@@ -2112,6 +2249,7 @@ class GermanCardsApp:
 
             self.settings.anki.url = (self.set_anki_url.value or "").strip()
             self.settings.anki.deck = (self.set_anki_deck.value or "").strip()
+            self.settings.anki.source_deck = (self.set_anki_source_deck.value or "").strip()
             self.settings.anki.note_type = (self.set_anki_model.value or "").strip()
             self.settings.anki.timeout = float(self.set_anki_timeout.value or 10.0)
 

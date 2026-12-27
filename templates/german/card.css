@@ -1,0 +1,87 @@
+.card {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 20px;
+    text-align: left;
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 24px;
+    color: #1f2937;
+    background-color: #ffffff;
+    line-height: 1.5;
+}
+.front-word { font-size: 34px; font-weight: 700; text-align: center; }
+.header { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
+.ipa { font-size: 16px; color: #6b7280; margin-top: 4px; font-style: italic; }
+.section { margin-top: 16px; }
+.section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #6b7280; letter-spacing: 0.08em; }
+.grammar {
+    font-size: 15px;
+    color: #374151;
+    background: #f3f4f6;
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-top: 10px;
+}
+.meanings { margin: 8px 0 0 22px; padding: 0; }
+.meaning-item { margin-bottom: 14px; }
+.meaning-item:last-child { margin-bottom: 0; }
+.meaning-text { font-weight: 700; color: #111827; font-size: 18px; }
+.meaning-gov {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #4f46e5;
+    background: #eef2ff;
+    border-radius: 999px;
+    vertical-align: middle;
+}
+.meaning-examples { list-style-type: none; margin: 6px 0 0 0; padding: 0; }
+.example {
+    margin-top: 5px;
+    padding-left: 10px;
+    border-left: 2px solid #6366f1;
+    font-size: 15px;
+    color: #1f2937;
+}
+.example-en { color: #6b7280; }
+.notes {
+    margin-top: 16px;
+    font-size: 13px;
+    color: #6b7280;
+    border-top: 1px solid #e5e7eb;
+    padding-top: 10px;
+}
+.article-der { color: #2563eb; }
+.article-die { color: #dc2626; }
+.article-das { color: #16a34a; }
+
+/* Anki Dark Mode */
+.nightMode.card, .nightMode .card {
+    color: #f1f5f9;
+    background-color: #1e1e24;
+}
+.nightMode .ipa { color: #94a3b8; }
+.nightMode .section-title { color: #94a3b8; }
+.nightMode .grammar {
+    color: #cbd5e1;
+    background: #272730;
+}
+.nightMode .meaning-text { color: #f8fafc; }
+.nightMode .meaning-gov {
+    color: #a5b4fc;
+    background: #2e2c54;
+}
+.nightMode .example {
+    color: #e2e8f0;
+    border-left-color: #818cf8;
+}
+.nightMode .example-en { color: #94a3b8; }
+.nightMode .notes {
+    color: #94a3b8;
+    border-top-color: #334155;
+}
+.nightMode .article-der { color: #60a5fa; }
+.nightMode .article-die { color: #fb7185; }
+.nightMode .article-das { color: #34d399; }
